@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KALORA Dashboard</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="banner" class="banner" role="alert" hidden>
+  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 10v4.5M12 17.4v.1"/></svg>
+  <span id="banner-text">Server tidak dapat dihubungi. Data di layar mungkin sudah usang; mencoba lagi otomatis.</span>
+</div>
+
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="16" cy="16" r="3.5" fill="currentColor"/><path d="M16 2v5M16 25v5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+    <div>
+      <h1>KALORA Dashboard</h1>
+      <p>Pemantauan kalung ternak ESP32</p>
+    </div>
+  </div>
+  <div class="conn" id="conn" data-state="wait"><span class="dot"></span><span id="conn-text">Menghubungkan…</span></div>
+</header>
+
+<div class="layout">
+  <main>
+    <section aria-labelledby="h-node">
+      <h2 id="h-node">Kalung ternak</h2>
+      <div id="nodes" class="nodes"><p class="empty">Menunggu data pertama dari ESP32 atau simulator…</p></div>
+    </section>
+
+    <section class="split" aria-label="Peta dan kejadian">
+      <div class="panel map-panel">
+        <h2>Peta posisi</h2>
+        <div id="map" role="application" aria-label="Peta posisi kalung"></div>
+        <p class="note" id="map-note">Penanda bergaris putus = posisi simulasi.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-chart">
+      <div class="chart-head">
+        <h2 id="h-chart">Grafik 30 menit terakhir</h2>
+        <label class="pick">Node
+          <select id="chart-node"></select>
+        </label>
+      </div>
+      <div class="charts">
+        <div class="panel">
+          <h3>Komposisi perilaku per kiriman</h3>
+          <div class="chart-box"><canvas id="chart-beh" aria-label="Grafik batang bertumpuk perilaku" role="img"></canvas></div>
+        </div>
+        <div class="panel">
+          <h3>RSSI Wi-Fi dan tetangga BLE terkuat (dBm)</h3>
+          <div class="chart-box"><canvas id="chart-rssi" aria-label="Grafik garis RSSI" role="img"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-ev">
+      <h2 id="h-ev">Riwayat perubahan status</h2>
+      <div class="panel table-wrap">
+        <table>
+          <thead><tr><th>Waktu</th><th>Node</th><th>Perubahan</th><th>Alasan</th></tr></thead>
+          <tbody id="events"><tr><td colspan="4" class="empty">Belum ada kejadian.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <aside class="panel settings" aria-labelledby="h-set">
+    <h2 id="h-set">Pengaturan</h2>
+    <form id="cfg-form" novalidate>
+      <label>Ambang Wi-Fi keluar zona (dBm)
+        <input type="number" id="cfg-wifi" step="1" min="-127" max="0" inputmode="numeric">
+        <small>Status keluar zona bila RSSI Wi-Fi lebih kecil dari ini.</small>
+      </label>
+      <label>Ambang BLE terpisah kawanan (dBm)
+        <input type="number" id="cfg-ble" step="1" min="-127" max="0" inputmode="numeric">
+        <small>Terpisah bila tetangga terkuat lebih lemah dari ini, atau tidak ada tetangga.</small>
+      </label>
+      <button type="submit" class="btn primary">Simpan ambang</button>
+      <p class="msg" id="cfg-msg" role="status"></p>
+    </form>
+
+    <h3>Uji buzzer (10 detik)</h3>
+    <p class="note">Perintah baru diterapkan pada kiriman ESP32 berikutnya (maksimal sekitar 10 detik).</p>
+    <div id="buzz" class="buzz"><p class="empty">Belum ada node.</p></div>
+  </aside>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
