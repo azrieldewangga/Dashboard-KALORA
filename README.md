@@ -1,74 +1,108 @@
 # KALORA Dashboard
 
-Dashboard lokal untuk demo kalung pelacak ternak berbasis ESP32. Server Flask + SQLite, tampilan HTML + JavaScript biasa tanpa library eksternal. Peta berupa digital fencing (SVG, bisa jalan offline): pusatnya titik 0 = access point Wi-Fi (tidak digambar), radius pagar dihitung dari ambang RSSI Wi-Fi, dan tiap kalung punya lingkaran radius BLE. Kalung yang RSSI Wi-Fi-nya di bawah ambang pada 2 kiriman berturut-turut mendapat status `keluar_zona` dan buzzer level 2. Jarak memakai model log-distance `d = 10^((RSSI@1m - RSSI)/(10n))` (Wi-Fi: -40 dBm, n=2.5; BLE: -59 dBm, n=2.0), bisa diubah di `WIFI_MODEL` / `BLE_MODEL` pada `static/app.js`.
+Dashboard pemantauan untuk kalung pelacak ternak berbasis ESP32. Setiap kalung mengirim kekuatan sinyal Wi-Fi dan daftar kalung tetangga yang terdengar lewat BLE. Dari data tersebut, server menentukan apakah seekor ternak masih aman, terpisah dari kawanan, atau sudah keluar dari zona, lalu memerintahkan kalung menyalakan buzzer dan modul GNSS secara otomatis.
 
-## 1. Instal
-```
-cd kalora_dashboard
-pip install -r requirements.txt
-```
-Butuh Python 3.9+. SQLite sudah bawaan Python.
+Proyek ini dapat dijalankan sepenuhnya di laptop tanpa library eksternal di sisi tampilan, dan juga tersedia secara online.
 
-## 2. Jalankan
-```
-python app.py
-```
-Server berjalan di `0.0.0.0:5000`, buka `http://localhost:5000`. Berkas `kalora.db` dibuat otomatis.
+## Demo
 
-> Bila muncul "Gagal membuka port 5000" (di sebagian PC Windows port 5000 dicadangkan sistem), pakai port lain:
-> `python app.py --port 5050`, lalu sesuaikan URL di firmware ESP32 dan perintah simulator (`--url`).
+Dashboard dapat dicoba langsung di **https://kalora.azrl.cc**.
 
-## 3. Cek IP laptop (agar ESP32 bisa mengirim)
-Laptop dan ESP32 harus di jaringan Wi-Fi/hotspot yang sama. Di Windows:
-```
-ipconfig
-```
-Cari **IPv4 Address** pada adapter Wi-Fi, misalnya `192.168.43.10`. Firmware mengirim ke `http://192.168.43.10:5000/api/data`.
+## Cara Kerja
 
-## 4. Buka port 5000 di firewall Windows
-PowerShell **sebagai Administrator**:
-```
-New-NetFirewallRule -DisplayName "KALORA Dashboard" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow
-```
-(ganti 5000 bila memakai port lain). Pastikan profil jaringan hotspot bertipe *Private*. Uji dari HP di jaringan yang sama: buka `http://IP-LAPTOP:5000`.
+Titik pusat peta adalah access point Wi-Fi. Radius pagar digital (digital fencing) dihitung dari ambang RSSI Wi-Fi, sedangkan setiap kalung digambar dengan lingkaran radius BLE. Kalung yang RSSI Wi-Fi-nya berada di bawah ambang pada dua kiriman berturut-turut dinyatakan keluar zona. Jarak diperkirakan dengan model log-distance:
 
-## 5. Simulator (tanpa ESP32)
-Di terminal lain, saat server berjalan:
-```
-python simulator.py normal
-python simulator.py terpisah       # neighbors kosong -> terpisah_kawanan
-python simulator.py keluar_zona    # wifi_rssi turun bertahap ke -80 dBm (sekitar 60 detik)
-python simulator.py bergerak       # label dan koordinat berubah
-```
-Opsi: `--url http://IP:PORT`, `--interval 2`, `--count N`. Simulator mengirim KALORA-01 dan KALORA-03 setiap 2 detik dan mencetak balasan server. KALORA-02 hanya muncul sebagai tetangga BLE, bukan node pengirim.
+    d = 10^((RSSI@1m - RSSI) / (10 n))
 
-## 6. Kalibrasi ambang Wi-Fi
-1. Letakkan kalung (ESP32) pada jarak aman dari hotspot, misalnya di tepi area yang masih dianggap "dalam zona". Catat `wifi_rssi` di kartu node selama 1-2 menit (ambil rata-rata).
-2. Pindahkan ke jarak yang sudah dianggap "luar zona" dan catat lagi.
-3. Pilih ambang di antara keduanya. Contoh: aman rata-rata -62 dBm, luar zona -78 dBm, maka ambang sekitar -70 dBm.
-4. Isi di panel **Pengaturan** lalu **Simpan ambang**. Berlaku di kiriman berikutnya tanpa restart dan tersimpan di `config.json`.
+Parameter bawaan untuk Wi-Fi adalah RSSI@1m = -40 dBm dan n = 2,5, sedangkan untuk BLE adalah -59 dBm dan n = 2,0. Keduanya dapat diubah pada konstanta `WIFI_MODEL` dan `BLE_MODEL` di `static/app.js`.
 
-Ambang BLE (bawaan -85 dBm) dikalibrasi dengan cara sama, memakai RSSI tetangga terkuat pada jarak "masih satu kawanan" dan "sudah terpisah".
+## Teknologi
 
-## Logika status (dihitung di `POST /api/data`)
-1. `keluar_zona`, buzzer 2: `wifi_rssi` < ambang Wi-Fi (bawaan -70).
-2. `terpisah_kawanan`, buzzer 1: tidak ada tetangga, atau RSSI tetangga terkuat < ambang BLE (bawaan -85).
-3. `aman`, buzzer 0.
+Backend memakai Flask dan SQLite. Tampilan memakai HTML dan JavaScript biasa dengan peta berbasis SVG, sehingga dapat dibuka tanpa koneksi internet. Perangkat keras berupa kalung ESP32 yang mengirim data lewat HTTP berformat JSON. Firmware ESP32 berada di luar repo ini.
 
-`offline` dihitung saat dibaca bila node diam lebih dari 30 detik (tidak disimpan). Setiap perubahan status dicatat di tabel `events`, termasuk status pertama node (dari "awal"). Override buzzer dari dashboard disimpan di memori dan baru dipakai pada kiriman ESP32 berikutnya (maksimal sekitar 10 detik); restart server menghapusnya.
+## Status Node
 
-## Endpoint
-`POST /api/data` · `GET /api/latest` · `GET /api/history?node_id=&minutes=` · `GET /api/events?limit=&offset=&kondisi=&q=` (`kondisi`: `terpisah_kawanan` | `keluar_zona` | `gabungan` = keduanya sekaligus; `node_id`: node tertentu; `q`: cari sebagian node_id) · `GET|POST /api/config` · `POST /api/search` (`{"node_id","seconds"}`, default 60; `seconds: 0` menghentikan mode cari) · `POST /api/command` (`{"node_id","buzzer","seconds"}`; `seconds: 0` membatalkan override) · `GET /`
+| Status | Buzzer | Kondisi |
+| --- | --- | --- |
+| aman | 0 | Tidak ada kondisi di bawah yang terpenuhi |
+| terpisah_kawanan | 1 | Tidak ada tetangga BLE, atau RSSI tetangga terkuat di bawah ambang BLE (bawaan -85 dBm) |
+| keluar_zona | 2 | RSSI Wi-Fi di bawah ambang Wi-Fi (bawaan -70 dBm) |
+| offline | - | Node diam lebih dari 30 detik (dihitung saat dibaca, tidak disimpan) |
 
-## Skenario pemicu (GNSS dan buzzer otomatis)
+Bila keluar zona dan terpisah terjadi bersamaan, status yang dipakai adalah keluar_zona. Setiap perubahan status dicatat pada tabel `events`, termasuk status pertama sebuah node.
 
-Balasan `POST /api/data` berisi `{"buzzer", "gnss", "status", "reason"}`. Firmware menyalakan modul GNSS bila `gnss` = 1 dan mematikannya bila 0.
+## Skenario Otomatis
+
+Balasan server atas `POST /api/data` berisi `buzzer`, `gnss`, `status`, dan `reason`. Firmware menyalakan GNSS bila `gnss = 1` dan mematikannya bila `gnss = 0`.
 
 | Skenario | Pemicu | GNSS | Buzzer | Selesai bila |
-|---|---|---|---|---|
-| G1 Keluar zona | RSSI Wi-Fi < ambang luar pada 2 kiriman berturut-turut | nyala | 2 | RSSI ≥ ambang pada 2 kiriman berturut-turut |
-| G2 Terpisah kawanan | Tidak ada tetangga BLE atau tetangga terkuat < ambang BLE, selama ≥ 30 detik | nyala | 1 bila label `diam`, selain itu 0 | Tetangga terdengar lagi (langsung) |
-| G4 Mode cari | Tombol "Cari ternak" di dashboard | nyala | 2 | 60 detik, atau tombol "Hentikan mode cari" |
-| Manual | Tombol uji buzzer | tidak berubah | sesuai pilihan (10 detik) | 10 detik |
+| --- | --- | --- | --- | --- |
+| G1 Keluar zona | RSSI Wi-Fi di bawah ambang pada 2 kiriman berturut-turut | Nyala | 2 | RSSI kembali di atas ambang pada 2 kiriman berturut-turut |
+| G2 Terpisah kawanan | Tidak ada tetangga atau tetangga terkuat di bawah ambang BLE selama 30 detik atau lebih | Nyala | 1 bila posisi diam, selain itu 0 | Tetangga terdengar lagi |
+| G4 Mode cari | Tombol "Cari ternak" di dashboard | Nyala | 2 | 60 detik, atau tombol "Hentikan mode cari" |
+| Manual | Tombol uji buzzer | Tidak berubah | Sesuai pilihan | 10 detik |
 
-Bila G1 dan G2 terjadi bersamaan, status `keluar_zona` (buzzer 2). Uji buzzer manual mengalahkan buzzer otomatis. Konstanta `ZONA_KIRIMAN`, `PISAH_DETIK`, `CARI_DETIK` ada di `app.py`.
+Uji buzzer manual selalu mengalahkan buzzer otomatis. Konstanta `ZONA_KIRIMAN`, `PISAH_DETIK`, dan `CARI_DETIK` terdapat di `app.py`.
+
+## Menjalankan
+
+Prasyarat: Python 3.9 atau lebih baru. SQLite sudah termasuk dalam Python.
+
+```bash
+cd kalora_dashboard
+pip install -r requirements.txt
+python app.py
+```
+
+Server berjalan di `0.0.0.0:5000`. Buka `http://localhost:5000`. Berkas `kalora.db` dibuat otomatis.
+
+Jika muncul pesan "Gagal membuka port 5000" (port ini dicadangkan sistem pada sebagian PC Windows), gunakan port lain, misalnya `python app.py --port 5050`, lalu sesuaikan URL pada firmware ESP32 dan opsi `--url` pada simulator.
+
+## Mencoba Tanpa ESP32
+
+Jalankan simulator di terminal lain saat server aktif:
+
+```bash
+python simulator.py normal        # kondisi aman
+python simulator.py terpisah      # tanpa tetangga, status terpisah_kawanan
+python simulator.py keluar_zona   # RSSI Wi-Fi turun bertahap ke -80 dBm (sekitar 60 detik)
+python simulator.py bergerak      # label dan koordinat berubah
+```
+
+Opsi yang tersedia: `--url http://IP:PORT`, `--interval 2`, dan `--count N`. Simulator mengirim data KALORA-01 dan KALORA-03 setiap 2 detik. KALORA-02 hanya muncul sebagai tetangga BLE dan tidak mengirim data.
+
+## Menghubungkan ESP32
+
+Firmware mengirim data ke endpoint `/api/data` pada server yang dipilih. Untuk server lokal, laptop dan ESP32 harus berada pada jaringan Wi-Fi atau hotspot yang sama. Untuk server yang sudah di-hosting, arahkan URL firmware ke alamat domainnya dan sesuaikan protokol (HTTP atau HTTPS) dengan yang dilayani server.
+
+Langkah untuk server lokal:
+
+1. Cek alamat IPv4 laptop pada adapter Wi-Fi dengan perintah `ipconfig`, misalnya `192.168.43.10`. Firmware mengirim data ke `http://192.168.43.10:5000/api/data`.
+2. Buka port pada firewall Windows lewat PowerShell sebagai Administrator, lalu pastikan profil jaringan hotspot bertipe Private:
+
+```powershell
+New-NetFirewallRule -DisplayName "KALORA Dashboard" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow
+```
+
+3. Uji dari HP pada jaringan yang sama dengan membuka `http://IP-LAPTOP:5000`.
+
+## Kalibrasi Ambang
+
+Ambang Wi-Fi sebaiknya disesuaikan dengan lokasi pemasangan. Letakkan kalung di tepi area yang masih dianggap dalam zona dan catat rata-rata `wifi_rssi` pada kartu node selama 1 sampai 2 menit. Ulangi di titik yang sudah dianggap luar zona, lalu pilih ambang di antara kedua nilai tersebut. Sebagai contoh, rata-rata -62 dBm di dalam zona dan -78 dBm di luar zona menghasilkan ambang sekitar -70 dBm.
+
+Masukkan nilai itu pada panel Pengaturan dan simpan. Ambang berlaku mulai kiriman berikutnya tanpa perlu memulai ulang server dan tersimpan di `config.json`. Ambang BLE dikalibrasi dengan cara yang sama, memakai RSSI tetangga terkuat pada jarak yang masih dianggap satu kawanan dan yang sudah dianggap terpisah.
+
+## Endpoint API
+
+| Endpoint | Fungsi |
+| --- | --- |
+| `POST /api/data` | Menerima data dari kalung dan mengembalikan perintah buzzer dan GNSS |
+| `GET /api/latest` | Data terbaru seluruh node |
+| `GET /api/history?node_id=&minutes=` | Riwayat satu node |
+| `GET /api/events?limit=&offset=&kondisi=&q=` | Riwayat perubahan status. `kondisi` bernilai `terpisah_kawanan`, `keluar_zona`, atau `gabungan`; `q` mencari sebagian `node_id` |
+| `GET` / `POST /api/config` | Membaca dan menyimpan ambang |
+| `POST /api/search` | Mode cari, body `{"node_id", "seconds"}`, bawaan 60 detik, `0` untuk menghentikan |
+| `POST /api/command` | Override buzzer, body `{"node_id", "buzzer", "seconds"}`, `0` untuk membatalkan |
+| `GET /` | Halaman dashboard |
+
+Override buzzer dari dashboard disimpan di memori dan baru dikirim pada kiriman ESP32 berikutnya (paling lama sekitar 10 detik). Memulai ulang server menghapusnya.
