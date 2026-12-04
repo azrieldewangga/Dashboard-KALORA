@@ -28,8 +28,13 @@
     return Math.floor(s / 3600) + " jam lalu";
   }
   function num(v, d) { return v == null ? "-" : Number(v).toFixed(d == null ? 0 : d); }
+  // Sesi login habis -> kembali ke halaman login.
+  function authCheck(r) {
+    if (r.status === 401) { window.location.href = "/login"; throw new Error("Sesi berakhir"); }
+    return r;
+  }
   function getJSON(url) {
-    return fetch(url, { cache: "no-store" }).then(function (r) {
+    return fetch(url, { cache: "no-store" }).then(authCheck).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     });
@@ -253,7 +258,7 @@
     var node = b.dataset.node, stop = b.dataset.on === "1";
     cariBusy[node] = true; delete cariMsg[node]; renderNodes();
     fetch("/api/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: node, seconds: stop ? 0 : 60 }) })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
+      .then(authCheck).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
       .then(function () { delete cariBusy[node]; poll(); })
       .catch(function (err) { delete cariBusy[node]; cariMsg[node] = "Gagal: " + err.message; renderNodes(); });
   });
@@ -264,7 +269,7 @@
     var st = b.closest(".buzz-row").querySelector("[data-state]");
     st.textContent = "Mengirim perintah…";
     fetch("/api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: node, buzzer: lv, seconds: 10 }) })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
+      .then(authCheck).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
       .then(function () { st.textContent = "Perintah dikirim: " + BUZ[lv] + ". Menunggu kiriman ESP32 berikutnya (maks. ±10 detik)."; poll(); })
       .catch(function (err) { st.textContent = "Gagal: " + err.message; });
   });
@@ -282,7 +287,7 @@
     var msg = $("cfg-msg"), w = parseFloat($("cfg-wifi").value), b = parseFloat($("cfg-ble").value);
     if (isNaN(w) || isNaN(b)) { msg.className = "msg err"; msg.textContent = "Isi kedua ambang dengan angka."; return; }
     fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ambang_wifi_luar: w, ambang_ble_jauh: b }) })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
+      .then(authCheck).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
       .then(function (c) { thresholds = c; renderMap(); msg.className = "msg ok"; msg.textContent = "Tersimpan. Berlaku di kiriman berikutnya."; })
       .catch(function (err) { msg.className = "msg err"; msg.textContent = "Gagal menyimpan: " + err.message; });
   });

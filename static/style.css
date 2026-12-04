@@ -112,7 +112,7 @@ main { display: grid; gap: 24px; min-width: 0; }
 .lg.ble-none { border: 1.5px dashed #b38a0b; }
 
 /* grafik */
-select, input[type=number] { font: inherit; padding: 8px 10px; border: 1px solid #98a89d; border-radius: 8px; background: #fff; color: var(--ink); min-height: 40px; }
+select, input[type=number], input[type=text], input[type=password] { font: inherit; padding: 8px 10px; border: 1px solid #98a89d; border-radius: 8px; background: #fff; color: var(--ink); min-height: 40px; }
 
 /* tabel */
 .table-wrap { padding: 0; overflow-x: auto; }
@@ -158,6 +158,25 @@ td.t { white-space: nowrap; }
   .kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* header: pill koneksi + tombol keluar */
+.top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.top-right form { margin: 0; }
+.btn.logout { min-height: 36px; padding: 5px 12px; font-size: .85rem; }
+
+/* halaman login */
+.login-page { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
+.login-wrap { width: 100%; max-width: 400px; display: grid; gap: 20px; }
+.login-brand { justify-content: center; }
+.login-panel { padding: 24px; }
+.login-panel h2 { margin-bottom: 4px; }
+.login-panel .note { margin: 0 0 16px; }
+.login-form { display: grid; gap: 14px; }
+.login-form label { display: grid; gap: 4px; font-weight: 600; font-size: .9rem; }
+.login-form input { width: 100%; }
+.login-form .btn { width: 100%; margin-top: 4px; }
+.login-error { display: flex; gap: 8px; align-items: center; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--zona-bd); border-radius: 8px; background: var(--zona-bg); color: var(--zona-fg); font-weight: 600; font-size: .9rem; }
+.login-error .ico { width: 20px; height: 20px; }
 
 /* pagination riwayat */
 .pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 4px 4px; flex-wrap: wrap; }

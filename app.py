@@ -2,14 +2,17 @@
 
 Jalankan:  python app.py   (host 0.0.0.0, port 5000)
 """
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from flask import Flask, g, jsonify, render_template, request
+from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
 
 import turso
 
@@ -58,6 +61,28 @@ CARI_DETIK = 60       # G4: mode cari dari dashboard aktif 60 detik (bisa dihent
 app = Flask(__name__)
 app.json.ensure_ascii = False
 app.json.sort_keys = False
+
+# ------------------------------------------------------------------- login
+# Akun dashboard hanya dibaca dari env DASHBOARD_USER / DASHBOARD_PASS (diisi di Vercel).
+# Bila salah satu kosong, tidak ada yang bisa masuk.
+DASHBOARD_USER = os.environ.get("DASHBOARD_USER", "").strip()
+DASHBOARD_PASS = os.environ.get("DASHBOARD_PASS", "")
+LOGIN_READY = bool(DASHBOARD_USER and DASHBOARD_PASS)
+NOT_READY_MSG = "Akun dashboard belum diatur di server. Isi DASHBOARD_USER dan DASHBOARD_PASS."
+# Kunci penanda tangan cookie sesi. Harus tetap sama di semua instance serverless:
+# pakai env SECRET_KEY; bila kosong, turunkan dari token Turso; bila itu juga kosong (lokal), acak.
+_secret = os.environ.get("SECRET_KEY", "").strip()
+if not _secret and os.environ.get("TURSO_AUTH_TOKEN"):
+    _secret = hashlib.sha256(("kalora-session|" + os.environ["TURSO_AUTH_TOKEN"]).encode()).hexdigest()
+app.secret_key = _secret or secrets.token_hex(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=bool(os.environ.get("VERCEL")),
+    PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+)
+# Endpoint tanpa login: halaman login, file statis, dan kiriman data dari ESP32.
+PUBLIC_ENDPOINTS = {"login", "static", "api_data"}
 
 _lock = threading.Lock()
 _config_cache = {"mtime": None, "data": dict(DEFAULT_CONFIG)}
@@ -456,6 +481,50 @@ def last_status_of(db, node_id):
 @app.errorhandler(BadRequest)
 def handle_bad(e):
     return jsonify({"error": str(e)}), 400
+
+
+@app.before_request
+def require_login():
+    if request.endpoint in PUBLIC_ENDPOINTS or session.get("user"):
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Sesi berakhir. Silakan masuk lagi."}), 401
+    return redirect(url_for("login", next=request.full_path.rstrip("?")))
+
+
+def _safe_next(target):
+    """Hanya izinkan alamat relatif di situs ini (cegah open redirect)."""
+    if target and target.startswith("/") and not target.startswith("//") and "\\" not in target:
+        return target
+    return url_for("index")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    nxt = request.values.get("next", "")
+    if request.method == "GET":
+        if session.get("user"):
+            return redirect(_safe_next(nxt))
+        return render_template("login.html", error=None if LOGIN_READY else NOT_READY_MSG,
+                               username="", next=nxt)
+    if not LOGIN_READY:
+        return render_template("login.html", error=NOT_READY_MSG, username="", next=nxt), 503
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+    ok = hmac.compare_digest(username.encode(), DASHBOARD_USER.encode()) &         hmac.compare_digest(password.encode(), DASHBOARD_PASS.encode())
+    if not ok:
+        return render_template("login.html", error="Username atau password salah.",
+                               username=username, next=nxt), 401
+    session.clear()
+    session.permanent = True
+    session["user"] = username
+    return redirect(_safe_next(nxt))
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
 
 
 @app.route("/")
