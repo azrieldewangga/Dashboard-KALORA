@@ -11,13 +11,20 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, g, jsonify, render_template, request
 
+import turso
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "kalora.db")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 
-# Vercel: filesystem proyek read-only, hanya /tmp yang bisa ditulis.
-# Salin DB & config awal ke /tmp (data bersifat sementara di serverless).
-if os.environ.get("VERCEL"):
+# Turso (libSQL): aktif bila TURSO_DATABASE_URL & TURSO_AUTH_TOKEN diisi (mis. di Vercel).
+# Tanpa itu, dipakai SQLite lokal seperti biasa.
+TURSO_URL = os.environ.get("TURSO_DATABASE_URL", "").strip()
+TURSO_TOKEN = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+USE_TURSO = bool(TURSO_URL and TURSO_TOKEN)
+
+# Vercel tanpa Turso: filesystem proyek read-only, hanya /tmp yang bisa ditulis (data sementara).
+if os.environ.get("VERCEL") and not USE_TURSO:
     import shutil
     for _name in ("kalora.db", "config.json"):
         _dst = os.path.join("/tmp", _name)
@@ -48,9 +55,48 @@ app.json.sort_keys = False
 _lock = threading.Lock()
 _config_cache = {"mtime": None, "data": dict(DEFAULT_CONFIG)}
 _last_status = {}   # node_id -> (status, kondisi) terakhir (cache; diisi dari DB bila kosong)
-_overrides = {}     # node_id -> {"buzzer", "until", "seconds", "set_at", "applied"}
 _track = {}         # node_id -> state debounce G1/G2 (lihat evaluate())
-_search = {}        # node_id -> {"until", "seconds", "applied"} mode cari (G4)
+
+
+class StateMap:
+    """Peta node_id -> dict. Di memori bila SQLite lokal; di tabel kv bila Turso
+    (supaya perintah dashboard sampai ke instance serverless yang melayani ESP32)."""
+
+    def __init__(self, name):
+        self.name = name
+        self._mem = {}
+
+    def get(self, node_id):
+        if not USE_TURSO:
+            return self._mem.get(node_id)
+        row = get_db().execute("SELECT v FROM kv WHERE k=?", (f"{self.name}:{node_id}",)).fetchone()
+        return json.loads(row["v"]) if row else None
+
+    def pop(self, node_id, default=None):
+        if not USE_TURSO:
+            return self._mem.pop(node_id, default)
+        db = get_db()
+        db.execute("DELETE FROM kv WHERE k=?", (f"{self.name}:{node_id}",))
+        db.commit()
+        return default
+
+    def __setitem__(self, node_id, value):
+        if not USE_TURSO:
+            self._mem[node_id] = value
+            return
+        self.save(node_id, value)
+
+    def save(self, node_id, value):
+        """Simpan perubahan pada dict yang diambil lewat get() (no-op untuk mode memori)."""
+        if USE_TURSO:
+            db = get_db()
+            db.execute("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)",
+                       (f"{self.name}:{node_id}", json.dumps(value)))
+            db.commit()
+
+
+_overrides = StateMap("override")   # node_id -> {"buzzer", "until", "seconds", "set_at", "applied"}
+_search = StateMap("search")        # node_id -> {"until", "seconds", "applied"} mode cari (G4)
 
 
 # ---------------------------------------------------------------- util waktu
@@ -67,8 +113,25 @@ def parse_iso(s):
 
 
 # ------------------------------------------------------------------- config
+def _sanitize_config(raw):
+    data = dict(DEFAULT_CONFIG)
+    for k in DEFAULT_CONFIG:
+        if isinstance(raw.get(k), (int, float)) and not isinstance(raw.get(k), bool):
+            data[k] = raw[k]
+    return data
+
+
 def load_config():
-    """Baca config.json; dibaca ulang otomatis bila file berubah (tanpa restart)."""
+    """Baca config.json (atau tabel kv di Turso); dibaca ulang otomatis bila berubah."""
+    if USE_TURSO:
+        if time.time() - _config_cache.get("at", 0) > 5:   # cache singkat, hemat panggilan jaringan
+            try:
+                row = get_db().execute("SELECT v FROM kv WHERE k='config'").fetchone()
+                _config_cache.update(at=time.time(),
+                                     data=_sanitize_config(json.loads(row["v"])) if row else dict(DEFAULT_CONFIG))
+            except (turso.TursoError, ValueError):
+                pass
+        return dict(_config_cache["data"])
     try:
         mtime = os.path.getmtime(CONFIG_PATH)
     except OSError:
@@ -88,6 +151,12 @@ def load_config():
 
 
 def save_config(data):
+    if USE_TURSO:
+        db = get_db()
+        db.execute("INSERT OR REPLACE INTO kv (k, v) VALUES ('config', ?)", (json.dumps(data),))
+        db.commit()
+        _config_cache.update(at=time.time(), data=dict(data))
+        return
     tmp = CONFIG_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
@@ -98,8 +167,11 @@ def save_config(data):
 # ----------------------------------------------------------------------- DB
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH, timeout=10)
-        g.db.row_factory = sqlite3.Row
+        if USE_TURSO:
+            g.db = turso.Connection(TURSO_URL, TURSO_TOKEN)
+        else:
+            g.db = sqlite3.connect(DB_PATH, timeout=10)
+            g.db.row_factory = sqlite3.Row
     return g.db
 
 
@@ -111,8 +183,11 @@ def close_db(_exc):
 
 
 def init_db():
-    db = sqlite3.connect(DB_PATH)
-    db.execute("PRAGMA journal_mode=WAL")
+    if USE_TURSO:
+        db = turso.Connection(TURSO_URL, TURSO_TOKEN)
+    else:
+        db = sqlite3.connect(DB_PATH)
+        db.execute("PRAGMA journal_mode=WAL")
     db.executescript(
         """
         CREATE TABLE IF NOT EXISTS readings (
@@ -143,6 +218,10 @@ def init_db():
             old_status TEXT,
             new_status TEXT NOT NULL,
             reason TEXT
+        );
+        CREATE TABLE IF NOT EXISTS kv (
+            k TEXT PRIMARY KEY,
+            v TEXT NOT NULL
         );
         """
     )
@@ -386,10 +465,12 @@ def api_data():
             buzzer = 2
             gnss_why.append("G4 mode cari")
             sr["applied"] = True
+            _search.save(d["node_id"], sr)
         ov = active_override(d["node_id"])
         if ov:   # uji buzzer manual mengalahkan buzzer otomatis
             buzzer = ov["buzzer"]
             ov["applied"] = True
+            _overrides.save(d["node_id"], ov)
         gnss = 1 if gnss_why else 0
         old, old_k = last_status_of(db, d["node_id"])
         db.execute(
@@ -586,7 +667,20 @@ def api_command():
                     "note": "Diterapkan pada kiriman ESP32 berikutnya (maksimal sekitar 10 detik)."})
 
 
-init_db()
+_db_ready = False
+
+
+@app.before_request
+def ensure_db():
+    """Turso: siapkan skema sekali per instance (lazy, agar gagal koneksi tidak menjatuhkan import)."""
+    global _db_ready
+    if USE_TURSO and not _db_ready:
+        init_db()
+        _db_ready = True
+
+
+if not USE_TURSO:
+    init_db()
 
 if __name__ == "__main__":
     import argparse
