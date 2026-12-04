@@ -8,6 +8,7 @@
     keluar_zona: { label: "Keluar zona", icon: '<path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 10v4.5M12 17.4v.1"/>', color: "#c9392f" },
     offline: { label: "Offline", icon: '<circle cx="12" cy="12" r="9.5"/><path d="M7.5 12h9"/>', color: "#7a847e" }
   };
+  var KONDISI = { terpisah_kawanan: "Terpisah kawanan", keluar_zona: "Keluar zona" };
   var BEHAV = { diam: "Diam", merumput: "Merumput", berjalan: "Berjalan", belum_ada: "Belum ada label" };
   var GPS = { fix: "Posisi asli", terakhir: "Posisi terakhir", simulasi: "Posisi simulasi" };
   var BUZ = ["Diam", "Bip pendek", "Bip cepat"];
@@ -49,6 +50,47 @@
   var nodes = [];
   var lastBuzzKey = "";
 
+  /* -------- filter (dropdown node + dropdown kondisi) -------- */
+  var filter = { node: "", k: "" };
+  var KOND_TEXT = { "": "Semua kondisi", terpisah_kawanan: "Terpisah dari kawanan", keluar_zona: "Keluar zona" };
+  function matchNode(n) {
+    return (!filter.node || n.node_id === filter.node) &&
+      (!filter.k || (n.kondisi || []).indexOf(filter.k) >= 0);
+  }
+  function kondisiTags(list) {
+    return list.length
+      ? list.map(function (k) { return '<span class="ktag" data-k="' + esc(k) + '">' + esc(KONDISI[k] || k) + "</span>"; }).join(" ")
+      : '<span class="muted">normal</span>';
+  }
+  var lastNodeKey = "";
+  function renderFilterOptions() {
+    // dropdown node: isi ulang hanya bila daftar node berubah, pilihan dipertahankan
+    var key = nodes.map(function (n) { return n.node_id; }).join("|");
+    if (key !== lastNodeKey) {
+      lastNodeKey = key;
+      var sel = $("filter-node");
+      sel.innerHTML = '<option value="">Semua node</option>' + nodes.map(function (n) {
+        return '<option value="' + esc(n.node_id) + '">' + esc(n.node_id) + "</option>";
+      }).join("");
+      if (filter.node && !nodes.some(function (n) { return n.node_id === filter.node; })) {
+        sel.innerHTML += '<option value="' + esc(filter.node) + '">' + esc(filter.node) + " (tidak aktif)</option>";
+      }
+      sel.value = filter.node;
+    }
+    // dropdown kondisi: jumlah kalung yang sedang mengalami tiap kondisi (dalam node terpilih)
+    var pool = nodes.filter(function (n) { return !filter.node || n.node_id === filter.node; });
+    Array.prototype.forEach.call($("filter-kondisi").options, function (o) {
+      var c = pool.filter(function (n) { return !o.value || (n.kondisi || []).indexOf(o.value) >= 0; }).length;
+      o.textContent = KOND_TEXT[o.value] + " (" + c + ")";
+    });
+  }
+  function applyFilter() {
+    renderFilterOptions(); renderNodes(); renderMap();
+    evPage = 0; loadEvents();
+  }
+  $("filter-node").addEventListener("change", function () { filter.node = this.value; applyFilter(); });
+  $("filter-kondisi").addEventListener("change", function () { filter.k = this.value; applyFilter(); });
+
   /* -------- kartu node -------- */
   function renderNodes() {
     var box = $("nodes");
@@ -56,7 +98,12 @@
       box.innerHTML = '<p class="empty">Menunggu data pertama dari ESP32 atau simulator…</p>';
       return;
     }
-    box.innerHTML = nodes.map(function (n) {
+    var shown = nodes.filter(matchNode);
+    if (!shown.length) {
+      box.innerHTML = '<p class="empty">Tidak ada kalung yang cocok dengan filter ini.</p>';
+      return;
+    }
+    box.innerHTML = shown.map(function (n) {
       var st = STATUS[n.status] || STATUS.offline;
       var off = n.status === "offline";
       var nb = n.neighbors.length
@@ -70,20 +117,28 @@
         ? "Tidak mengirim data lebih dari " + 30 + " detik. Status terakhir: " + (STATUS[n.last_status] || STATUS.offline).label + "."
         : n.reason;
       var ov = "";
+      if (n.search) {
+        ov += '<p class="ov">Mode cari aktif: ' + Math.ceil(n.search.remaining_s) + " d lagi · " +
+          (n.search.applied ? "sudah diterapkan" : "menunggu kiriman ESP32 berikutnya") + "</p>";
+      }
       if (n.override) {
-        ov = '<p class="ov">Override buzzer: ' + BUZ[n.override.buzzer] + " (" + Math.ceil(n.override.remaining_s) + " d lagi) · " +
+        ov += '<p class="ov">Override buzzer: ' + BUZ[n.override.buzzer] + " (" + Math.ceil(n.override.remaining_s) + " d lagi) · " +
           (n.override.applied ? "sudah diterapkan" : "menunggu kiriman ESP32 berikutnya") + "</p>";
       }
       return '<article class="node" data-status="' + esc(n.status) + '">' +
         '<div class="node-head"><h3>' + esc(n.node_id) + '</h3><span class="chip">' + icon(n.status) + st.label + "</span></div>" +
         '<div class="node-body">' +
         '<p class="reason">' + esc(reason) + "</p>" +
+        '<p class="kond"><span class="sub">Kondisi</span> ' + kondisiTags(n.kondisi || []) + "</p>" +
         '<dl class="kv">' +
         "<div><dt>Perilaku terakhir</dt><dd>" + esc(BEHAV[n.label] || n.label) + "</dd></div>" +
         "<div><dt>Indeks aktivitas (ODBA)</dt><dd>" + num(n.activity, 2) + " g</dd></div>" +
         "<div><dt>RSSI Wi-Fi</dt><dd>" + num(n.wifi_rssi) + " dBm</dd></div>" +
         "<div><dt>Buzzer saat ini</dt><dd>" + n.buzzer + " · " + BUZ[n.buzzer] + "</dd></div>" +
         '<div><dt>Mode GNSS</dt><dd><span class="badge ' + esc(gps.mode) + '">' + esc(GPS[gps.mode] || gps.mode) + "</span>" + esc(gpsInfo) + "</dd></div>" +
+        "<div><dt>Perintah GNSS</dt><dd>" + (n.gnss && n.gnss.on
+          ? '<span class="badge gnss-on">Nyala</span> ' + esc(n.gnss.reason)
+          : '<span class="badge gnss-off">Mati</span>') + "</dd></div>" +
         "<div><dt>Terakhir terlihat</dt><dd>" + esc(ago(n.seconds_ago)) + "</dd></div>" +
         "</dl>" + ov +
         '<div><p class="sub">Tetangga BLE</p>' + nb + "</div>" +
@@ -113,7 +168,8 @@
       var dist = rssiToM(n.wifi_rssi, WIFI_MODEL);
       var best = n.neighbors.length ? n.neighbors.reduce(function (a, b) { return b.rssi > a.rssi ? b : a; }) : null;
       var bleR = best ? rssiToM(best.rssi, BLE_MODEL) : bleMax;
-      return { n: n, ang: ang, dist: dist, best: best, bleR: bleR, out: n.wifi_rssi < thresholds.ambang_wifi_luar };
+      return { n: n, ang: ang, dist: dist, best: best, bleR: bleR, out: n.wifi_rssi < thresholds.ambang_wifi_luar,
+        alarm: n.buzzer > 0 || !!n.search };
     });
     var R = fenceR * 1.25;
     items.forEach(function (it) { R = Math.max(R, (it.dist + Math.min(it.bleR, fenceR)) * 1.08); });
@@ -130,14 +186,16 @@
       var bleCls = !it.best ? "ble none" : (it.best.rssi < thresholds.ambang_ble_jauh ? "ble far" : "ble");
       var col = (STATUS[n.status] || STATUS.offline).color;
       var tip = n.node_id + "\nRSSI Wi-Fi " + num(n.wifi_rssi) + " dBm ≈ " + fmtM(it.dist) + " dari pusat" +
-        (it.out ? " (di luar pagar, buzzer berbunyi)" : " (di dalam pagar)") +
+        (it.out ? " (di luar pagar)" : " (di dalam pagar)") +
+        "\nStatus " + (STATUS[n.status] || STATUS.offline).label + ", buzzer " + BUZ[n.buzzer] +
+        (n.gnss && n.gnss.on ? ", GNSS nyala" : "") + (n.search ? ", mode cari aktif" : "") +
         "\n" + (it.best ? "Tetangga BLE terkuat " + it.best.id + " " + num(it.best.rssi) + " dBm ≈ " + fmtM(it.bleR) : "Tidak ada tetangga BLE");
-      svg += '<g class="collar' + (off ? " off" : "") + (it.out && !off ? " alarm" : "") + '"><title>' + esc(tip) + "</title>";
+      svg += '<g class="collar' + (off ? " off" : "") + (matchNode(n) ? "" : " dim") + (it.alarm && !off ? " alarm" : "") + '"><title>' + esc(tip) + "</title>";
       svg += '<circle class="' + bleCls + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + Math.max(it.bleR * s, 4).toFixed(1) + '"/>';
-      if (it.out && !off) svg += '<circle class="pulse" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="9"/>';
+      if (it.alarm && !off) svg += '<circle class="pulse" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="9"/>';
       svg += '<circle class="dot" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="7" fill="' + col + '"/>';
       svg += '<text class="lbl" x="' + (x + 11).toFixed(1) + '" y="' + (y + 4).toFixed(1) + '">' + esc(n.node_id) +
-        (it.out && !off ? " · buzzer!" : "") + "</text></g>";
+        (it.alarm && !off ? " · buzzer!" : "") + "</text></g>";
     });
     svg += "</svg>";
     if (!nodes.length) svg += '<p class="empty map-empty">Menunggu data kalung…</p>';
@@ -155,7 +213,22 @@
             return '<button type="button" class="btn" data-lv="' + lv + '">' + lv + " · " + BUZ[lv] + "</button>";
           }).join("") + '</div><p class="buzz-state" data-state></p></div>';
       }).join("") : '<p class="empty">Belum ada node.</p>';
+      $("cari").innerHTML = nodes.length ? nodes.map(function (n) {
+        return '<div class="buzz-row" data-node="' + esc(n.node_id) + '"><strong>' + esc(n.node_id) + "</strong>" +
+          '<button type="button" class="btn" data-cari>Cari ternak (60 dtk)</button><p class="buzz-state" data-cstate></p></div>';
+      }).join("") : '<p class="empty">Belum ada node.</p>';
     }
+    nodes.forEach(function (n) {
+      var row = document.querySelector('#cari .buzz-row[data-node="' + CSS.escape(n.node_id) + '"]');
+      if (!row || row.dataset.busy) return;
+      var btn = row.querySelector("[data-cari]");
+      btn.dataset.on = n.search ? "1" : "";
+      btn.textContent = n.search ? "Hentikan mode cari" : "Cari ternak (60 dtk)";
+      btn.className = n.search ? "btn primary" : "btn";
+      row.querySelector("[data-cstate]").textContent = n.search
+        ? "Aktif " + Math.ceil(n.search.remaining_s) + " d · " + (n.search.applied ? "sudah diterapkan" : "menunggu kiriman ESP32 berikutnya")
+        : "";
+    });
     nodes.forEach(function (n) {
       var row = document.querySelector('.buzz-row[data-node="' + CSS.escape(n.node_id) + '"] [data-state]');
       if (!row) return;
@@ -164,6 +237,17 @@
         : "";
     });
   }
+  $("cari").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-cari]");
+    if (!b) return;
+    var row = b.closest(".buzz-row"), node = row.dataset.node, stop = b.dataset.on === "1";
+    var st = row.querySelector("[data-cstate]");
+    row.dataset.busy = "1"; b.disabled = true; st.textContent = "Mengirim perintah…";
+    fetch("/api/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: node, seconds: stop ? 0 : 60 }) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
+      .then(function () { delete row.dataset.busy; b.disabled = false; poll(); })
+      .catch(function (err) { delete row.dataset.busy; b.disabled = false; st.textContent = "Gagal: " + err.message; });
+  });
   $("buzz").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-lv]");
     if (!b) return;
@@ -204,13 +288,20 @@
     $("ev-info").textContent = "Halaman " + (evPage + 1) + " dari " + pages + " · " + evTotal + " kejadian";
     $("ev-prev").disabled = evPage === 0;
     $("ev-next").disabled = evPage >= pages - 1;
-    if (!list.length) { tb.innerHTML = '<tr><td colspan="4" class="empty">Belum ada kejadian.</td></tr>'; return; }
+    if (!list.length) {
+      tb.innerHTML = '<tr><td colspan="5" class="empty">' + (filter.k || filter.node ? "Tidak ada kejadian yang cocok dengan filter ini." : "Belum ada kejadian.") + "</td></tr>";
+      return;
+    }
     function tag(s) { return s ? '<span class="tag" data-s="' + esc(s) + '">' + esc((STATUS[s] || { label: s }).label) + "</span>" : '<span class="muted">awal</span>'; }
     tb.innerHTML = list.map(function (e) {
-      return '<tr><td class="t">' + esc(dt(e.time)) + "</td><td>" + esc(e.node_id) + "</td><td>" + tag(e.old_status) + " → " + tag(e.new_status) + "</td><td>" + esc(e.reason) + "</td></tr>";
+      return '<tr><td class="t">' + esc(dt(e.time)) + "</td><td>" + esc(e.node_id) + "</td><td>" + (e.old_status === e.new_status ? tag(e.new_status) : tag(e.old_status) + " → " + tag(e.new_status)) +
+        "</td><td>" + kondisiTags(e.kondisi || []) + "</td><td>" + esc(e.reason) + "</td></tr>";
     }).join("");
   }
-  function eventsUrl() { return "/api/events?limit=" + EV_PAGE + "&offset=" + evPage * EV_PAGE; }
+  function eventsUrl() {
+    return "/api/events?limit=" + EV_PAGE + "&offset=" + evPage * EV_PAGE +
+      (filter.k ? "&kondisi=" + encodeURIComponent(filter.k) : "") + (filter.node ? "&node_id=" + encodeURIComponent(filter.node) : "");
+  }
   function loadEvents() { getJSON(eventsUrl()).then(renderEvents).catch(function () {}); }
   $("ev-prev").addEventListener("click", function () { if (evPage > 0) { evPage--; loadEvents(); } });
   $("ev-next").addEventListener("click", function () { if ((evPage + 1) * EV_PAGE < evTotal) { evPage++; loadEvents(); } });
@@ -220,7 +311,7 @@
     Promise.all([getJSON("/api/latest"), getJSON(eventsUrl())]).then(function (r) {
       setConn(true);
       nodes = r[0].nodes;
-      renderNodes(); renderMap(); renderBuzz(); renderEvents(r[1]);
+      renderFilterOptions(); renderNodes(); renderMap(); renderBuzz(); renderEvents(r[1]);
     }).catch(function () { setConn(false); });
   }
 

@@ -19,6 +19,15 @@ OFFLINE_AFTER_S = 30
 LABELS = {"diam", "merumput", "berjalan", "belum_ada"}
 GPS_MODES = {"fix", "terakhir", "simulasi"}
 DEFAULT_CONFIG = {"ambang_wifi_luar": -70, "ambang_ble_jauh": -85}
+# Kondisi yang bisa dicari lewat filter. "gabungan" = kedua kondisi sekaligus.
+KONDISI = ("terpisah_kawanan", "keluar_zona")
+KONDISI_LABEL = {"terpisah_kawanan": "terpisah kawanan", "keluar_zona": "keluar zona"}
+FILTERS = set(KONDISI) | {"gabungan"}
+
+# Skenario pemicu (G1, G2, G4)
+ZONA_KIRIMAN = 2      # G1: keluar zona setelah 2 kiriman berturut-turut di bawah ambang, aman lagi setelah 2 kiriman di atas
+PISAH_DETIK = 30      # G2: terpisah kawanan bila kondisinya bertahan >= 30 detik
+CARI_DETIK = 60       # G4: mode cari dari dashboard aktif 60 detik (bisa dihentikan manual)
 
 app = Flask(__name__)
 app.json.ensure_ascii = False
@@ -26,8 +35,10 @@ app.json.sort_keys = False
 
 _lock = threading.Lock()
 _config_cache = {"mtime": None, "data": dict(DEFAULT_CONFIG)}
-_last_status = {}   # node_id -> status terakhir (cache; diisi dari DB bila kosong)
+_last_status = {}   # node_id -> (status, kondisi) terakhir (cache; diisi dari DB bila kosong)
 _overrides = {}     # node_id -> {"buzzer", "until", "seconds", "set_at", "applied"}
+_track = {}         # node_id -> state debounce G1/G2 (lihat evaluate())
+_search = {}        # node_id -> {"until", "seconds", "applied"} mode cari (G4)
 
 
 # ---------------------------------------------------------------- util waktu
@@ -123,6 +134,15 @@ def init_db():
         );
         """
     )
+    # migrasi: kolom kondisi (format ",a,b," agar mudah dicari dengan LIKE)
+    for table, col, typ in (("readings", "kondisi", "TEXT"), ("events", "kondisi", "TEXT"),
+                            ("readings", "gnss", "INTEGER"), ("readings", "gnss_reason", "TEXT")):
+        cols = {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+        if col not in cols:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    db.execute("UPDATE events SET kondisi=',' || new_status || ',' WHERE kondisi IS NULL "
+               "AND new_status IN ('keluar_zona','terpisah_kawanan')")
+    db.execute("UPDATE events SET kondisi=',' WHERE kondisi IS NULL")
     db.commit()
     db.close()
 
@@ -209,18 +229,102 @@ def fmt(v):
     return str(int(v)) if float(v).is_integer() else f"{v:.1f}"
 
 
-def compute_status(wifi_rssi, neighbors, cfg):
-    wifi_th = cfg["ambang_wifi_luar"]
-    ble_th = cfg["ambang_ble_jauh"]
-    best = max(neighbors, key=lambda n: n["rssi"]) if neighbors else None
-    if wifi_rssi < wifi_th:
-        return "keluar_zona", 2, f"Wi-Fi {fmt(wifi_rssi)} dBm di bawah ambang {fmt(wifi_th)} dBm"
-    if best is None:
-        return "terpisah_kawanan", 1, "Tidak ada tetangga BLE yang terdengar"
-    if best["rssi"] < ble_th:
-        return ("terpisah_kawanan", 1,
-                f"Tetangga terkuat {best['id']} {fmt(best['rssi'])} dBm di bawah ambang {fmt(ble_th)} dBm")
-    return "aman", 0, f"Wi-Fi {fmt(wifi_rssi)} dBm, tetangga {best['id']} {fmt(best['rssi'])} dBm"
+def evaluate(db, node_id, d, cfg, t):
+    """Terapkan skenario G1/G2 dengan debounce per kalung.
+
+    Mengembalikan (status, buzzer, reason, kondisi, gnss_alasan). Buzzer:
+      2 = keluar zona (G1); 1 = terpisah kawanan (G2) dan ternak diam; 0 = lainnya.
+    GNSS menyala bila G1 atau G2 aktif (G4 ditambahkan di api_data).
+    """
+    st = _track.get(node_id)
+    if st is None:   # server baru jalan: lanjutkan dari kiriman terakhir di DB
+        row = db.execute("SELECT status, kondisi FROM readings WHERE node_id=? ORDER BY id DESC LIMIT 1",
+                         (node_id,)).fetchone()
+        last_k = unpack_kondisi(row["kondisi"]) if row else []
+        zona = bool(row) and (row["status"] == "keluar_zona" or "keluar_zona" in last_k)
+        pisah = bool(row) and (row["status"] == "terpisah_kawanan" or "terpisah_kawanan" in last_k)
+        st = _track[node_id] = {"zona": zona, "wifi_bad": 0, "wifi_good": 0,
+                                "pisah": pisah, "pisah_sejak": t if pisah else None}
+
+    wifi, wifi_th, ble_th = d["wifi_rssi"], cfg["ambang_wifi_luar"], cfg["ambang_ble_jauh"]
+    best = max(d["neighbors"], key=lambda n: n["rssi"]) if d["neighbors"] else None
+
+    # G1: keluar zona, 2 kiriman berturut-turut (masuk dan keluar)
+    if wifi < wifi_th:
+        st["wifi_bad"] += 1
+        st["wifi_good"] = 0
+        if st["wifi_bad"] >= ZONA_KIRIMAN:
+            st["zona"] = True
+    else:
+        st["wifi_good"] += 1
+        st["wifi_bad"] = 0
+        if st["wifi_good"] >= ZONA_KIRIMAN:
+            st["zona"] = False
+
+    # G2: terpisah kawanan >= 30 detik; selesai begitu tetangga terdengar lagi
+    jauh = best is None or best["rssi"] < ble_th
+    if jauh:
+        if st["pisah_sejak"] is None:
+            st["pisah_sejak"] = t
+        if t - st["pisah_sejak"] >= PISAH_DETIK:
+            st["pisah"] = True
+    else:
+        st["pisah_sejak"] = None
+        st["pisah"] = False
+
+    ble_txt = ("tidak ada tetangga BLE" if best is None else
+               f"tetangga terkuat {best['id']} {fmt(best['rssi'])} dBm")
+    if st["zona"]:
+        status, buzzer = "keluar_zona", 2
+        reason = f"Wi-Fi {fmt(wifi)} dBm, keluar zona (ambang {fmt(wifi_th)} dBm)"
+        if wifi >= wifi_th:
+            reason = f"Wi-Fi {fmt(wifi)} dBm, menunggu {ZONA_KIRIMAN} kiriman aman berturut-turut"
+    elif st["pisah"]:
+        status = "terpisah_kawanan"
+        buzzer = 1 if d["label"] == "diam" else 0
+        reason = (f"Terpisah kawanan: {ble_txt} (ambang {fmt(ble_th)} dBm) selama "
+                  f"{int(t - st['pisah_sejak'])} detik")
+        reason += "; ternak diam, buzzer bip pendek" if buzzer else "; ternak tidak diam, buzzer diam"
+    else:
+        status, buzzer = "aman", 0
+        reason = f"Wi-Fi {fmt(wifi)} dBm, {ble_txt}"
+        notes = []
+        if st["wifi_bad"]:
+            notes.append(f"Wi-Fi di bawah ambang {st['wifi_bad']}/{ZONA_KIRIMAN} kiriman")
+        if jauh:
+            notes.append(f"{ble_txt}, {int(t - st['pisah_sejak'])}/{PISAH_DETIK} detik")
+        if notes:
+            reason += " (menunggu konfirmasi: " + "; ".join(notes) + ")"
+
+    kondisi = [k for k, on in (("terpisah_kawanan", st["pisah"]), ("keluar_zona", st["zona"])) if on]
+    gnss = [x for x, on in (("G1 keluar zona", st["zona"]), ("G2 terpisah kawanan", st["pisah"])) if on]
+    return status, buzzer, reason, kondisi, gnss
+
+
+def pack_kondisi(lst):
+    return "," + ",".join(lst) + ("," if lst else "")
+
+
+def unpack_kondisi(s):
+    return [k for k in (s or "").split(",") if k and k in KONDISI]
+
+
+def kondisi_reason(old, new):
+    parts = []
+    for k in KONDISI:
+        if k in new and k not in old:
+            parts.append(KONDISI_LABEL[k] + " mulai")
+        elif k in old and k not in new:
+            parts.append(KONDISI_LABEL[k] + " berakhir")
+    return "Kondisi: " + ", ".join(parts)
+
+
+def active_search(node_id):
+    sr = _search.get(node_id)
+    if sr and sr["until"] > time.time():
+        return sr
+    _search.pop(node_id, None)
+    return None
 
 
 def active_override(node_id):
@@ -232,12 +336,13 @@ def active_override(node_id):
 
 
 def last_status_of(db, node_id):
+    """(status, kondisi) terakhir; kondisi None bila belum pernah tercatat (untuk mencatat kejadian)."""
     if node_id in _last_status:
         return _last_status[node_id]
     row = db.execute(
-        "SELECT status FROM readings WHERE node_id=? ORDER BY id DESC LIMIT 1", (node_id,)
+        "SELECT status, kondisi FROM readings WHERE node_id=? ORDER BY id DESC LIMIT 1", (node_id,)
     ).fetchone()
-    _last_status[node_id] = row["status"] if row else None
+    _last_status[node_id] = ((row["status"], row["kondisi"]) if row else (None, None))
     return _last_status[node_id]
 
 
@@ -259,33 +364,42 @@ def api_data():
         raise BadRequest("Body bukan JSON yang valid. Kirim JSON dengan Content-Type: application/json.")
     d = validate_payload(payload)
     cfg = load_config()
-    status, buzzer, reason = compute_status(d["wifi_rssi"], d["neighbors"], cfg)
-
     received = now_utc()
     db = get_db()
     with _lock:
+        status, buzzer, reason, kondisi, gnss_why = evaluate(db, d["node_id"], d, cfg, time.time())
+        packed = pack_kondisi(kondisi)
+        sr = active_search(d["node_id"])
+        if sr:   # G4: mode cari -> buzzer bip cepat + GNSS nyala
+            buzzer = 2
+            gnss_why.append("G4 mode cari")
+            sr["applied"] = True
         ov = active_override(d["node_id"])
-        if ov:
+        if ov:   # uji buzzer manual mengalahkan buzzer otomatis
             buzzer = ov["buzzer"]
             ov["applied"] = True
-        old = last_status_of(db, d["node_id"])
+        gnss = 1 if gnss_why else 0
+        old, old_k = last_status_of(db, d["node_id"])
         db.execute(
             """INSERT INTO readings (node_id, seq, uptime_s, received_at, label, hist_json, activity,
-               gps_mode, lat, lon, sats, hdop, wifi_rssi, neighbors_json, status, buzzer, reason)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               gps_mode, lat, lon, sats, hdop, wifi_rssi, neighbors_json, status, buzzer, reason, kondisi,
+               gnss, gnss_reason)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (d["node_id"], d["seq"], d["uptime_s"], iso(received), d["label"],
              json.dumps(d["hist"]), d["activity"], d["gps"]["mode"], d["gps"]["lat"], d["gps"]["lon"],
              d["gps"]["sats"], d["gps"]["hdop"], d["wifi_rssi"], json.dumps(d["neighbors"]),
-             status, buzzer, reason),
+             status, buzzer, reason, packed, gnss, ", ".join(gnss_why)),
         )
-        if old != status:
+        kondisi_changed = old_k is not None and set(unpack_kondisi(old_k)) != set(kondisi)
+        if old != status or kondisi_changed:
+            ev_reason = reason if old != status else kondisi_reason(unpack_kondisi(old_k), kondisi)
             db.execute(
-                "INSERT INTO events (node_id, time, old_status, new_status, reason) VALUES (?,?,?,?,?)",
-                (d["node_id"], iso(received), old, status, reason),
+                "INSERT INTO events (node_id, time, old_status, new_status, reason, kondisi) VALUES (?,?,?,?,?,?)",
+                (d["node_id"], iso(received), old, status, ev_reason, packed),
             )
-            _last_status[d["node_id"]] = status
+        _last_status[d["node_id"]] = (status, packed)
         db.commit()
-    return jsonify({"buzzer": buzzer, "status": status, "reason": reason})
+    return jsonify({"buzzer": buzzer, "gnss": gnss, "status": status, "reason": reason})
 
 
 def row_to_node(r, now):
@@ -293,6 +407,7 @@ def row_to_node(r, now):
     ago = max(0.0, (now - seen).total_seconds())
     nb = json.loads(r["neighbors_json"] or "[]")
     ov = active_override(r["node_id"])
+    sr = active_search(r["node_id"])
     return {
         "node_id": r["node_id"],
         "status": "offline" if ago > OFFLINE_AFTER_S else r["status"],
@@ -307,10 +422,13 @@ def row_to_node(r, now):
         "gps": {"mode": r["gps_mode"], "lat": r["lat"], "lon": r["lon"], "sats": r["sats"], "hdop": r["hdop"]},
         "wifi_rssi": r["wifi_rssi"],
         "neighbors": nb,
+        "kondisi": unpack_kondisi(r["kondisi"]),
+        "gnss": {"on": bool(r["gnss"]), "reason": r["gnss_reason"] or ""},
         "buzzer": r["buzzer"],
         "reason": r["reason"],
         "override": ({"buzzer": ov["buzzer"], "remaining_s": round(ov["until"] - time.time(), 1),
                       "applied": ov["applied"]} if ov else None),
+        "search": ({"remaining_s": round(sr["until"] - time.time(), 1), "applied": sr["applied"]} if sr else None),
     }
 
 
@@ -363,13 +481,34 @@ def api_events():
         offset = max(int(request.args.get("offset", 0)), 0)
     except ValueError:
         raise BadRequest("Parameter 'limit' dan 'offset' harus berupa bilangan bulat.")
+    where, args = [], []
+    kondisi = request.args.get("kondisi", "").strip()
+    if kondisi:
+        if kondisi not in FILTERS:
+            raise BadRequest("Parameter 'kondisi' harus salah satu dari: " + ", ".join(sorted(FILTERS)) + ".")
+        if kondisi == "gabungan":
+            where.append("kondisi LIKE '%,terpisah_kawanan,%' AND kondisi LIKE '%,keluar_zona,%'")
+        else:
+            where.append("kondisi LIKE ?")
+            args.append(f"%,{kondisi},%")
+    node_id = request.args.get("node_id", "").strip()
+    if node_id:
+        where.append("node_id = ?")
+        args.append(node_id)
+    q = request.args.get("q", "").strip()
+    if q:
+        where.append("node_id LIKE ?")
+        args.append(f"%{q}%")
+    sql_where = (" WHERE " + " AND ".join(where)) if where else ""
     db = get_db()
-    total = db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+    total = db.execute("SELECT COUNT(*) FROM events" + sql_where, args).fetchone()[0]
     rows = db.execute(
-        "SELECT node_id, time, old_status, new_status, reason FROM events ORDER BY id DESC LIMIT ? OFFSET ?",
-        (limit, offset),
+        "SELECT node_id, time, old_status, new_status, reason, kondisi FROM events" + sql_where +
+        " ORDER BY id DESC LIMIT ? OFFSET ?",
+        args + [limit, offset],
     ).fetchall()
-    return jsonify({"events": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset})
+    events = [dict(r, kondisi=unpack_kondisi(r["kondisi"])) for r in rows]
+    return jsonify({"events": events, "total": total, "limit": limit, "offset": offset})
 
 
 @app.route("/api/config", methods=["GET", "POST"])
@@ -384,7 +523,7 @@ def api_config():
         for k in DEFAULT_CONFIG:
             if k in body:
                 if not is_num(body[k]):
-                    raise BadRequest(f"'{k}' harus berupa angka (dBm).")
+                    raise BadRequest(f"'{k}' harus berupa angka.")
                 if not -127 <= body[k] <= 0:
                     raise BadRequest(f"'{k}' harus di antara -127 dan 0 dBm.")
                 cfg[k] = body[k]
@@ -392,6 +531,25 @@ def api_config():
             raise BadRequest("Tidak ada ambang yang dikirim (ambang_wifi_luar / ambang_ble_jauh).")
         save_config(cfg)
     return jsonify(cfg)
+
+
+@app.route("/api/search", methods=["POST"])
+def api_search():
+    """G4: mode cari dari dashboard. {"node_id", "seconds"}; seconds 0 = hentikan."""
+    body = request.get_json(silent=True, force=True)
+    if not isinstance(body, dict):
+        raise BadRequest("Body harus berupa objek JSON.")
+    node_id = need(body, "node_id", "str").strip()
+    seconds = body.get("seconds", CARI_DETIK)
+    if not is_num(seconds) or not 0 <= seconds <= 600:
+        raise BadRequest("'seconds' harus angka di antara 0 dan 600.")
+    with _lock:
+        if seconds == 0:
+            _search.pop(node_id, None)
+            return jsonify({"ok": True, "node_id": node_id, "search": None})
+        _search[node_id] = {"until": time.time() + seconds, "seconds": seconds, "applied": False}
+    return jsonify({"ok": True, "node_id": node_id, "seconds": seconds,
+                    "note": "Mode cari (buzzer bip cepat + GNSS nyala) diterapkan pada kiriman ESP32 berikutnya."})
 
 
 @app.route("/api/command", methods=["POST"])

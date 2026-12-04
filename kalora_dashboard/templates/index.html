@@ -25,6 +25,23 @@
 
 <div class="layout">
   <main>
+    <section class="panel filter" aria-labelledby="h-filter">
+      <h2 id="h-filter">Filter kondisi</h2>
+      <div class="filter-row">
+        <label class="search">Node
+          <select id="filter-node"><option value="">Semua node</option></select>
+        </label>
+        <label class="search">Kondisi
+          <select id="filter-kondisi">
+            <option value="">Semua kondisi</option>
+            <option value="terpisah_kawanan">Terpisah dari kawanan</option>
+            <option value="keluar_zona">Keluar zona</option>
+          </select>
+        </label>
+      </div>
+      <p class="note" id="filter-note">Filter berlaku untuk kartu kalung, peta, dan riwayat. Kedua dropdown bisa dipakai bersamaan.</p>
+    </section>
+
     <section aria-labelledby="h-node">
       <h2 id="h-node">Kalung ternak</h2>
       <div id="nodes" class="nodes"><p class="empty">Menunggu data pertama dari ESP32 atau simulator…</p></div>
@@ -47,8 +64,8 @@
       <h2 id="h-ev">Riwayat perubahan status</h2>
       <div class="panel table-wrap">
         <table>
-          <thead><tr><th>Waktu</th><th>Node</th><th>Perubahan</th><th>Alasan</th></tr></thead>
-          <tbody id="events"><tr><td colspan="4" class="empty">Belum ada kejadian.</td></tr></tbody>
+          <thead><tr><th>Waktu</th><th>Node</th><th>Perubahan status</th><th>Kondisi</th><th>Alasan</th></tr></thead>
+          <tbody id="events"><tr><td colspan="5" class="empty">Belum ada kejadian.</td></tr></tbody>
         </table>
         <nav class="pager" aria-label="Halaman riwayat">
           <button type="button" class="btn" id="ev-prev">‹ Sebelumnya</button>
@@ -64,15 +81,19 @@
     <form id="cfg-form" novalidate>
       <label>Ambang Wi-Fi keluar zona (dBm)
         <input type="number" id="cfg-wifi" step="1" min="-127" max="0" inputmode="numeric">
-        <small>Status keluar zona bila RSSI Wi-Fi lebih kecil dari ini.</small>
+        <small>Keluar zona bila RSSI Wi-Fi lebih kecil dari ini pada 2 kiriman berturut-turut.</small>
       </label>
       <label>Ambang BLE terpisah kawanan (dBm)
         <input type="number" id="cfg-ble" step="1" min="-127" max="0" inputmode="numeric">
-        <small>Terpisah bila tetangga terkuat lebih lemah dari ini, atau tidak ada tetangga.</small>
+        <small>Terpisah bila tetangga terkuat lebih lemah dari ini, atau tidak ada tetangga, selama ≥ 30 detik.</small>
       </label>
       <button type="submit" class="btn primary">Simpan ambang</button>
       <p class="msg" id="cfg-msg" role="status"></p>
     </form>
+
+    <h3>Cari ternak</h3>
+    <p class="note">Mode cari menyalakan GNSS dan buzzer bip cepat selama 60 detik, atau sampai dihentikan.</p>
+    <div id="cari" class="buzz"><p class="empty">Belum ada node.</p></div>
 
     <h3>Uji buzzer (10 detik)</h3>
     <p class="note">Perintah baru diterapkan pada kiriman ESP32 berikutnya (maksimal sekitar 10 detik).</p>
