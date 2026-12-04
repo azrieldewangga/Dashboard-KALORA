@@ -15,6 +15,18 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "kalora.db")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 
+# Vercel: filesystem proyek read-only, hanya /tmp yang bisa ditulis.
+# Salin DB & config awal ke /tmp (data bersifat sementara di serverless).
+if os.environ.get("VERCEL"):
+    import shutil
+    for _name in ("kalora.db", "config.json"):
+        _dst = os.path.join("/tmp", _name)
+        _src = os.path.join(BASE_DIR, _name)
+        if not os.path.exists(_dst) and os.path.exists(_src):
+            shutil.copy(_src, _dst)
+    DB_PATH = "/tmp/kalora.db"
+    CONFIG_PATH = "/tmp/config.json"
+
 OFFLINE_AFTER_S = 30
 LABELS = {"diam", "merumput", "berjalan", "belum_ada"}
 GPS_MODES = {"fix", "terakhir", "simulasi"}
