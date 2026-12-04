@@ -360,13 +360,16 @@ def api_history():
 def api_events():
     try:
         limit = min(max(int(request.args.get("limit", 50)), 1), 500)
+        offset = max(int(request.args.get("offset", 0)), 0)
     except ValueError:
-        raise BadRequest("Parameter 'limit' harus berupa bilangan bulat.")
-    rows = get_db().execute(
-        "SELECT node_id, time, old_status, new_status, reason FROM events ORDER BY id DESC LIMIT ?",
-        (limit,),
+        raise BadRequest("Parameter 'limit' dan 'offset' harus berupa bilangan bulat.")
+    db = get_db()
+    total = db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+    rows = db.execute(
+        "SELECT node_id, time, old_status, new_status, reason FROM events ORDER BY id DESC LIMIT ? OFFSET ?",
+        (limit, offset),
     ).fetchall()
-    return jsonify({"events": [dict(r) for r in rows]})
+    return jsonify({"events": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset})
 
 
 @app.route("/api/config", methods=["GET", "POST"])

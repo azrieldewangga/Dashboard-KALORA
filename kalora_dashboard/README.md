@@ -1,6 +1,6 @@
 # KALORA Dashboard
 
-Dashboard lokal untuk demo kalung pelacak ternak berbasis ESP32. Server Flask + SQLite, tampilan HTML + JavaScript biasa (Leaflet dan Chart.js dimuat dari CDN, jadi laptop perlu internet untuk peta dan grafik).
+Dashboard lokal untuk demo kalung pelacak ternak berbasis ESP32. Server Flask + SQLite, tampilan HTML + JavaScript biasa tanpa library eksternal. Peta berupa digital fencing (SVG, bisa jalan offline): pusatnya titik 0 = access point Wi-Fi (tidak digambar), radius pagar dihitung dari ambang RSSI Wi-Fi, dan tiap kalung punya lingkaran radius BLE. Kalung di luar pagar (RSSI Wi-Fi < ambang) mendapat status `keluar_zona` dan buzzer level 2. Jarak memakai model log-distance `d = 10^((RSSI@1m - RSSI)/(10n))` (Wi-Fi: -40 dBm, n=2.5; BLE: -59 dBm, n=2.0), bisa diubah di `WIFI_MODEL` / `BLE_MODEL` pada `static/app.js`.
 
 ## 1. Instal
 ```
@@ -58,4 +58,4 @@ Ambang BLE (bawaan -85 dBm) dikalibrasi dengan cara sama, memakai RSSI tetangga 
 `offline` dihitung saat dibaca bila node diam lebih dari 30 detik (tidak disimpan). Setiap perubahan status dicatat di tabel `events`, termasuk status pertama node (dari "awal"). Override buzzer dari dashboard disimpan di memori dan baru dipakai pada kiriman ESP32 berikutnya (maksimal sekitar 10 detik); restart server menghapusnya.
 
 ## Endpoint
-`POST /api/data` · `GET /api/latest` · `GET /api/history?node_id=&minutes=` · `GET /api/events?limit=` · `GET|POST /api/config` · `POST /api/command` (`{"node_id","buzzer","seconds"}`; `seconds: 0` membatalkan override) · `GET /`
+`POST /api/data` · `GET /api/latest` · `GET /api/history?node_id=&minutes=` · `GET /api/events?limit=&offset=` · `GET|POST /api/config` · `POST /api/command` (`{"node_id","buzzer","seconds"}`; `seconds: 0` membatalkan override) · `GET /`

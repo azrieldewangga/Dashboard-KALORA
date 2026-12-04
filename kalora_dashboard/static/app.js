@@ -1,4 +1,4 @@
-/* KALORA Dashboard - polling ke /api/latest & /api/events (3 dtk), /api/history (10 dtk). */
+/* KALORA Dashboard - polling ke /api/latest & /api/events (3 dtk). */
 (function () {
   "use strict";
 
@@ -47,7 +47,6 @@
 
   /* -------- state -------- */
   var nodes = [];
-  var selected = null;
   var lastBuzzKey = "";
 
   /* -------- kartu node -------- */
@@ -92,37 +91,57 @@
     }).join("");
   }
 
-  /* -------- peta -------- */
-  var map = null, markers = {}, centered = false;
-  function initMap() {
-    if (typeof L === "undefined") { $("map").innerHTML = '<p class="empty" style="padding:16px">Peta tidak dapat dimuat (perlu internet untuk Leaflet dan tile OpenStreetMap).</p>'; return; }
-    map = L.map("map").setView([-7.2756, 112.793], 16);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
-  }
-  function pinIcon(n) {
-    var c = (STATUS[n.status] || STATUS.offline).color;
-    var sim = n.gps.mode === "simulasi";
-    return L.divIcon({
-      className: "", iconSize: [22, 22], iconAnchor: [11, 11],
-      html: '<div class="pin' + (sim ? " sim" : "") + '" style="background:' + c + '">' + esc(n.node_id.slice(-2)) + "</div>"
-    });
-  }
+  /* -------- peta digital fencing --------
+     Titik 0 (tidak digambar) = lokasi access point Wi-Fi, pusat pagar digital.
+     Jarak kalung dari titik 0 dan radius BLE diperkirakan dengan model log-distance:
+       d = 10 ^ ((RSSI@1m - RSSI) / (10 * n))   [meter]
+     Pagar = jarak untuk ambang Wi-Fi, jadi kalung di luar pagar <=> RSSI Wi-Fi < ambang
+     <=> server memberi status keluar_zona dan buzzer level 2 ke kalung tersebut. */
+  var WIFI_MODEL = { p1m: -40, n: 2.5 };
+  var BLE_MODEL = { p1m: -59, n: 2.0 };
+  var thresholds = { ambang_wifi_luar: -70, ambang_ble_jauh: -85 };
+  function rssiToM(rssi, m) { return Math.pow(10, (m.p1m - rssi) / (10 * m.n)); }
+  function fmtM(d) { return d < 10 ? d.toFixed(1) + " m" : Math.round(d) + " m"; }
+
+  var VW = 640, VH = 400;
   function renderMap() {
-    if (!map) return;
-    var seen = {};
-    nodes.forEach(function (n) {
-      var ll = [n.gps.lat, n.gps.lon];
-      seen[n.node_id] = true;
-      var tip = "<strong>" + esc(n.node_id) + "</strong><br>" + (STATUS[n.status] || STATUS.offline).label +
-        "<br>" + esc(GPS[n.gps.mode] || n.gps.mode) + (n.gps.mode === "simulasi" ? " (simulasi)" : "");
-      if (markers[n.node_id]) {
-        markers[n.node_id].setLatLng(ll).setIcon(pinIcon(n)).setTooltipContent(tip);
-      } else {
-        markers[n.node_id] = L.marker(ll, { icon: pinIcon(n), title: n.node_id }).bindTooltip(tip).addTo(map);
-      }
+    var box = $("map");
+    var fenceR = rssiToM(thresholds.ambang_wifi_luar, WIFI_MODEL);
+    var bleMax = rssiToM(thresholds.ambang_ble_jauh, BLE_MODEL);
+    var items = nodes.map(function (n, i) {
+      var ang = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(nodes.length, 1) + 0.35;
+      var dist = rssiToM(n.wifi_rssi, WIFI_MODEL);
+      var best = n.neighbors.length ? n.neighbors.reduce(function (a, b) { return b.rssi > a.rssi ? b : a; }) : null;
+      var bleR = best ? rssiToM(best.rssi, BLE_MODEL) : bleMax;
+      return { n: n, ang: ang, dist: dist, best: best, bleR: bleR, out: n.wifi_rssi < thresholds.ambang_wifi_luar };
     });
-    Object.keys(markers).forEach(function (k) { if (!seen[k]) { map.removeLayer(markers[k]); delete markers[k]; } });
-    if (!centered && nodes.length) { map.setView([nodes[0].gps.lat, nodes[0].gps.lon], 17); centered = true; }
+    var R = fenceR * 1.25;
+    items.forEach(function (it) { R = Math.max(R, (it.dist + Math.min(it.bleR, fenceR)) * 1.08); });
+    var s = (Math.min(VW, VH) / 2 - 16) / R;   // px per meter
+    var cx = VW / 2, cy = VH / 2;
+
+    var svg = '<svg viewBox="0 0 ' + VW + " " + VH + '" preserveAspectRatio="xMidYMid meet">';
+    svg += '<circle class="fence" cx="' + cx + '" cy="' + cy + '" r="' + (fenceR * s).toFixed(1) + '"><title>Pagar digital: ' +
+      fmtM(fenceR) + " (ambang Wi-Fi " + thresholds.ambang_wifi_luar + " dBm)</title></circle>";
+    svg += '<text class="fence-lbl" x="' + cx + '" y="' + (cy - fenceR * s - 6).toFixed(1) + '">Pagar ' + fmtM(fenceR) + "</text>";
+    items.forEach(function (it) {
+      var n = it.n, off = n.status === "offline";
+      var x = cx + Math.cos(it.ang) * it.dist * s, y = cy + Math.sin(it.ang) * it.dist * s;
+      var bleCls = !it.best ? "ble none" : (it.best.rssi < thresholds.ambang_ble_jauh ? "ble far" : "ble");
+      var col = (STATUS[n.status] || STATUS.offline).color;
+      var tip = n.node_id + "\nRSSI Wi-Fi " + num(n.wifi_rssi) + " dBm ≈ " + fmtM(it.dist) + " dari pusat" +
+        (it.out ? " (di luar pagar, buzzer berbunyi)" : " (di dalam pagar)") +
+        "\n" + (it.best ? "Tetangga BLE terkuat " + it.best.id + " " + num(it.best.rssi) + " dBm ≈ " + fmtM(it.bleR) : "Tidak ada tetangga BLE");
+      svg += '<g class="collar' + (off ? " off" : "") + (it.out && !off ? " alarm" : "") + '"><title>' + esc(tip) + "</title>";
+      svg += '<circle class="' + bleCls + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + Math.max(it.bleR * s, 4).toFixed(1) + '"/>';
+      if (it.out && !off) svg += '<circle class="pulse" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="9"/>';
+      svg += '<circle class="dot" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="7" fill="' + col + '"/>';
+      svg += '<text class="lbl" x="' + (x + 11).toFixed(1) + '" y="' + (y + 4).toFixed(1) + '">' + esc(n.node_id) +
+        (it.out && !off ? " · buzzer!" : "") + "</text></g>";
+    });
+    svg += "</svg>";
+    if (!nodes.length) svg += '<p class="empty map-empty">Menunggu data kalung…</p>';
+    box.innerHTML = svg;
   }
 
   /* -------- pengaturan buzzer -------- */
@@ -136,12 +155,6 @@
             return '<button type="button" class="btn" data-lv="' + lv + '">' + lv + " · " + BUZ[lv] + "</button>";
           }).join("") + '</div><p class="buzz-state" data-state></p></div>';
       }).join("") : '<p class="empty">Belum ada node.</p>';
-
-      var sel = $("chart-node"), prev = selected;
-      sel.innerHTML = nodes.map(function (n) { return '<option value="' + esc(n.node_id) + '">' + esc(n.node_id) + "</option>"; }).join("");
-      selected = nodes.some(function (n) { return n.node_id === prev; }) ? prev : (nodes[0] && nodes[0].node_id);
-      sel.value = selected || "";
-      if (selected !== prev) loadHistory();
     }
     nodes.forEach(function (n) {
       var row = document.querySelector('.buzz-row[data-node="' + CSS.escape(n.node_id) + '"] [data-state]');
@@ -168,7 +181,7 @@
     getJSON("/api/config").then(function (c) {
       if (document.activeElement !== $("cfg-wifi")) $("cfg-wifi").value = c.ambang_wifi_luar;
       if (document.activeElement !== $("cfg-ble")) $("cfg-ble").value = c.ambang_ble_jauh;
-      thresholds = c; updateGuides();
+      thresholds = c; renderMap();
     }).catch(function () {});
   }
   $("cfg-form").addEventListener("submit", function (e) {
@@ -177,100 +190,40 @@
     if (isNaN(w) || isNaN(b)) { msg.className = "msg err"; msg.textContent = "Isi kedua ambang dengan angka."; return; }
     fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ambang_wifi_luar: w, ambang_ble_jauh: b }) })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
-      .then(function (c) { thresholds = c; updateGuides(); msg.className = "msg ok"; msg.textContent = "Tersimpan. Berlaku di kiriman berikutnya."; })
+      .then(function (c) { thresholds = c; renderMap(); msg.className = "msg ok"; msg.textContent = "Tersimpan. Berlaku di kiriman berikutnya."; })
       .catch(function (err) { msg.className = "msg err"; msg.textContent = "Gagal menyimpan: " + err.message; });
   });
 
-  /* -------- kejadian -------- */
-  function renderEvents(list) {
-    var tb = $("events");
+  /* -------- kejadian (pagination 10 per halaman) -------- */
+  var EV_PAGE = 10, evPage = 0, evTotal = 0;
+  function renderEvents(res) {
+    var tb = $("events"), list = res.events;
+    evTotal = res.total;
+    var pages = Math.max(1, Math.ceil(evTotal / EV_PAGE));
+    if (evPage >= pages) { evPage = pages - 1; loadEvents(); return; }
+    $("ev-info").textContent = "Halaman " + (evPage + 1) + " dari " + pages + " · " + evTotal + " kejadian";
+    $("ev-prev").disabled = evPage === 0;
+    $("ev-next").disabled = evPage >= pages - 1;
     if (!list.length) { tb.innerHTML = '<tr><td colspan="4" class="empty">Belum ada kejadian.</td></tr>'; return; }
     function tag(s) { return s ? '<span class="tag" data-s="' + esc(s) + '">' + esc((STATUS[s] || { label: s }).label) + "</span>" : '<span class="muted">awal</span>'; }
     tb.innerHTML = list.map(function (e) {
       return '<tr><td class="t">' + esc(dt(e.time)) + "</td><td>" + esc(e.node_id) + "</td><td>" + tag(e.old_status) + " → " + tag(e.new_status) + "</td><td>" + esc(e.reason) + "</td></tr>";
     }).join("");
   }
-
-  /* -------- grafik -------- */
-  var thresholds = { ambang_wifi_luar: -70, ambang_ble_jauh: -85 };
-  var chBeh = null, chRssi = null;
-  var guidePlugin = {
-    id: "guides",
-    afterDatasetsDraw: function (chart) {
-      if (chart.canvas.id !== "chart-rssi") return;
-      var y = chart.scales.y, a = chart.chartArea, ctx = chart.ctx;
-      [[thresholds.ambang_wifi_luar, "#0d5fa8", "Ambang Wi-Fi"], [thresholds.ambang_ble_jauh, "#a04a00", "Ambang BLE"]].forEach(function (g) {
-        var py = y.getPixelForValue(g[0]);
-        if (py < a.top || py > a.bottom) return;
-        ctx.save(); ctx.setLineDash([6, 4]); ctx.strokeStyle = g[1]; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(a.left, py); ctx.lineTo(a.right, py); ctx.stroke();
-        ctx.setLineDash([]); ctx.fillStyle = g[1]; ctx.font = "600 11px " + getComputedStyle(document.body).fontFamily;
-        ctx.textAlign = "right"; ctx.fillText(g[2] + " " + g[0] + " dBm", a.right - 4, py - 4); ctx.restore();
-      });
-    }
-  };
-  function updateGuides() { if (chRssi) { fitRssiAxis(); chRssi.update("none"); } }
-  function fitRssiAxis() {
-    var vals = [thresholds.ambang_wifi_luar, thresholds.ambang_ble_jauh];
-    chRssi.data.datasets.forEach(function (d) { d.data.forEach(function (v) { if (v != null) vals.push(v); }); });
-    chRssi.options.scales.y.min = Math.floor((Math.min.apply(null, vals) - 5) / 5) * 5;
-    chRssi.options.scales.y.max = Math.ceil((Math.max.apply(null, vals) + 5) / 5) * 5;
-  }
-  function initCharts() {
-    if (typeof Chart === "undefined") {
-      document.querySelectorAll(".chart-box").forEach(function (b) { b.innerHTML = '<p class="empty">Chart.js tidak dapat dimuat (perlu internet).</p>'; });
-      return;
-    }
-    Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
-    Chart.defaults.color = "#53645a";
-    var common = { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false }, plugins: { legend: { position: "bottom", labels: { boxWidth: 12 } } } };
-    chBeh = new Chart($("chart-beh"), {
-      type: "bar",
-      data: { labels: [], datasets: [
-        { label: "Diam", data: [], backgroundColor: "#5b7d9a", stack: "s" },
-        { label: "Merumput", data: [], backgroundColor: "#4c9a5f", stack: "s" },
-        { label: "Berjalan", data: [], backgroundColor: "#d98a2b", stack: "s" }
-      ] },
-      options: Object.assign({}, common, { scales: { x: { stacked: true, ticks: { maxTicksLimit: 6, maxRotation: 0 }, grid: { display: false } }, y: { stacked: true, title: { display: true, text: "label per 10 dtk" }, ticks: { precision: 0 } } } })
-    });
-    chRssi = new Chart($("chart-rssi"), {
-      type: "line",
-      data: { labels: [], datasets: [
-        { label: "RSSI Wi-Fi", data: [], borderColor: "#0d5fa8", backgroundColor: "#0d5fa8", borderWidth: 2, pointRadius: 0, tension: .2 },
-        { label: "RSSI BLE tetangga terkuat", data: [], borderColor: "#a04a00", backgroundColor: "#a04a00", borderWidth: 2, pointRadius: 0, tension: .2, spanGaps: false }
-      ] },
-      options: Object.assign({}, common, { scales: { x: { ticks: { maxTicksLimit: 6, maxRotation: 0 }, grid: { display: false } }, y: { title: { display: true, text: "dBm" } } } }),
-      plugins: [guidePlugin]
-    });
-  }
-  function loadHistory() {
-    if (!selected || !chBeh) return;
-    var node = selected;
-    getJSON("/api/history?node_id=" + encodeURIComponent(node) + "&minutes=30").then(function (h) {
-      if (node !== selected) return;
-      var p = h.points, labels = p.map(function (x) { return tm(x.t); });
-      chBeh.data.labels = labels;
-      ["diam", "merumput", "berjalan"].forEach(function (k, i) { chBeh.data.datasets[i].data = p.map(function (x) { return x.hist[k] || 0; }); });
-      chBeh.update("none");
-      chRssi.data.labels = labels;
-      chRssi.data.datasets[0].data = p.map(function (x) { return x.wifi_rssi; });
-      chRssi.data.datasets[1].data = p.map(function (x) { return x.ble_best; });
-      fitRssiAxis(); chRssi.update("none");
-    }).catch(function () {});
-  }
-  $("chart-node").addEventListener("change", function () { selected = this.value; loadHistory(); });
+  function eventsUrl() { return "/api/events?limit=" + EV_PAGE + "&offset=" + evPage * EV_PAGE; }
+  function loadEvents() { getJSON(eventsUrl()).then(renderEvents).catch(function () {}); }
+  $("ev-prev").addEventListener("click", function () { if (evPage > 0) { evPage--; loadEvents(); } });
+  $("ev-next").addEventListener("click", function () { if ((evPage + 1) * EV_PAGE < evTotal) { evPage++; loadEvents(); } });
 
   /* -------- polling -------- */
   function poll() {
-    Promise.all([getJSON("/api/latest"), getJSON("/api/events?limit=50")]).then(function (r) {
+    Promise.all([getJSON("/api/latest"), getJSON(eventsUrl())]).then(function (r) {
       setConn(true);
       nodes = r[0].nodes;
-      renderNodes(); renderMap(); renderBuzz(); renderEvents(r[1].events);
+      renderNodes(); renderMap(); renderBuzz(); renderEvents(r[1]);
     }).catch(function () { setConn(false); });
   }
 
-  initMap(); initCharts(); loadConfig();
+  renderMap(); loadConfig();
   poll(); setInterval(poll, 3000);
-  setInterval(loadHistory, 10000);
-  setTimeout(loadHistory, 1200);
 })();

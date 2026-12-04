@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KALORA Dashboard</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -33,28 +32,14 @@
 
     <section class="split" aria-label="Peta dan kejadian">
       <div class="panel map-panel">
-        <h2>Peta posisi</h2>
-        <div id="map" role="application" aria-label="Peta posisi kalung"></div>
-        <p class="note" id="map-note">Penanda bergaris putus = posisi simulasi.</p>
-      </div>
-    </section>
-
-    <section aria-labelledby="h-chart">
-      <div class="chart-head">
-        <h2 id="h-chart">Grafik 30 menit terakhir</h2>
-        <label class="pick">Node
-          <select id="chart-node"></select>
-        </label>
-      </div>
-      <div class="charts">
-        <div class="panel">
-          <h3>Komposisi perilaku per kiriman</h3>
-          <div class="chart-box"><canvas id="chart-beh" aria-label="Grafik batang bertumpuk perilaku" role="img"></canvas></div>
-        </div>
-        <div class="panel">
-          <h3>RSSI Wi-Fi dan tetangga BLE terkuat (dBm)</h3>
-          <div class="chart-box"><canvas id="chart-rssi" aria-label="Grafik garis RSSI" role="img"></canvas></div>
-        </div>
+        <h2>Digital fencing</h2>
+        <div id="map" role="img" aria-label="Pagar digital Wi-Fi dan radius BLE tiap kalung"></div>
+        <ul class="legend">
+          <li><span class="lg fence"></span>Pagar digital (dari ambang RSSI Wi-Fi). Kalung di luar pagar → buzzer berbunyi</li>
+          <li><span class="lg ble"></span>Radius BLE: perkiraan jarak ke tetangga terkuat</li>
+          <li><span class="lg ble-none"></span>Tidak ada tetangga BLE (radius ambang BLE)</li>
+        </ul>
+        <p class="note">Jarak diperkirakan dari RSSI dengan model log-distance; RSSI tidak memberi arah, jadi tiap kalung ditempatkan pada arah tetap.</p>
       </div>
     </section>
 
@@ -65,6 +50,11 @@
           <thead><tr><th>Waktu</th><th>Node</th><th>Perubahan</th><th>Alasan</th></tr></thead>
           <tbody id="events"><tr><td colspan="4" class="empty">Belum ada kejadian.</td></tr></tbody>
         </table>
+        <nav class="pager" aria-label="Halaman riwayat">
+          <button type="button" class="btn" id="ev-prev">‹ Sebelumnya</button>
+          <span id="ev-info" class="muted">Halaman 1</span>
+          <button type="button" class="btn" id="ev-next">Berikutnya ›</button>
+        </nav>
       </div>
     </section>
   </main>
@@ -90,8 +80,6 @@
   </aside>
 </div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
