@@ -117,10 +117,15 @@
         ? "Tidak mengirim data lebih dari " + 30 + " detik. Status terakhir: " + (STATUS[n.last_status] || STATUS.offline).label + "."
         : n.reason;
       var ov = "";
-      if (n.search) {
-        ov += '<p class="ov">Mode cari aktif: ' + Math.ceil(n.search.remaining_s) + " d lagi · " +
-          (n.search.applied ? "sudah diterapkan" : "menunggu kiriman ESP32 berikutnya") + "</p>";
-      }
+      var busy = cariBusy[n.node_id];
+      var cariState = cariMsg[n.node_id] || (n.search
+        ? "Mode cari aktif " + Math.ceil(n.search.remaining_s) + " d lagi · " + (n.search.applied ? "sudah diterapkan" : "menunggu kiriman ESP32 berikutnya")
+        : "Menyalakan GNSS dan buzzer bip cepat selama 60 detik.");
+      var cari = '<div class="node-actions">' +
+        '<button type="button" class="btn' + (n.search ? " primary" : "") + '" data-cari data-node="' + esc(n.node_id) + '"' +
+        (n.search ? ' data-on="1"' : "") + (busy ? " disabled" : "") + ">" +
+        (busy ? "Mengirim…" : (n.search ? "Hentikan mode cari" : "Cari ternak (60 dtk)")) + "</button>" +
+        '<p class="buzz-state" role="status">' + esc(cariState) + "</p></div>";
       if (n.override) {
         ov += '<p class="ov">Override buzzer: ' + BUZ[n.override.buzzer] + " (" + Math.ceil(n.override.remaining_s) + " d lagi) · " +
           (n.override.applied ? "sudah diterapkan" : "menunggu kiriman ESP32 berikutnya") + "</p>";
@@ -141,7 +146,7 @@
           : '<span class="badge gnss-off">Mati</span>') + "</dd></div>" +
         "<div><dt>Terakhir terlihat</dt><dd>" + esc(ago(n.seconds_ago)) + "</dd></div>" +
         "</dl>" + ov +
-        '<div><p class="sub">Tetangga BLE</p>' + nb + "</div>" +
+        '<div><p class="sub">Tetangga BLE</p>' + nb + "</div>" + cari +
         "</div></article>";
     }).join("");
   }
@@ -213,22 +218,7 @@
             return '<button type="button" class="btn" data-lv="' + lv + '">' + lv + " · " + BUZ[lv] + "</button>";
           }).join("") + '</div><p class="buzz-state" data-state></p></div>';
       }).join("") : '<p class="empty">Belum ada node.</p>';
-      $("cari").innerHTML = nodes.length ? nodes.map(function (n) {
-        return '<div class="buzz-row" data-node="' + esc(n.node_id) + '"><strong>' + esc(n.node_id) + "</strong>" +
-          '<button type="button" class="btn" data-cari>Cari ternak (60 dtk)</button><p class="buzz-state" data-cstate></p></div>';
-      }).join("") : '<p class="empty">Belum ada node.</p>';
     }
-    nodes.forEach(function (n) {
-      var row = document.querySelector('#cari .buzz-row[data-node="' + CSS.escape(n.node_id) + '"]');
-      if (!row || row.dataset.busy) return;
-      var btn = row.querySelector("[data-cari]");
-      btn.dataset.on = n.search ? "1" : "";
-      btn.textContent = n.search ? "Hentikan mode cari" : "Cari ternak (60 dtk)";
-      btn.className = n.search ? "btn primary" : "btn";
-      row.querySelector("[data-cstate]").textContent = n.search
-        ? "Aktif " + Math.ceil(n.search.remaining_s) + " d · " + (n.search.applied ? "sudah diterapkan" : "menunggu kiriman ESP32 berikutnya")
-        : "";
-    });
     nodes.forEach(function (n) {
       var row = document.querySelector('.buzz-row[data-node="' + CSS.escape(n.node_id) + '"] [data-state]');
       if (!row) return;
@@ -237,16 +227,17 @@
         : "";
     });
   }
-  $("cari").addEventListener("click", function (e) {
+  /* -------- cari ternak (G4), tombol di kartu node -------- */
+  var cariBusy = {}, cariMsg = {};
+  $("nodes").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-cari]");
     if (!b) return;
-    var row = b.closest(".buzz-row"), node = row.dataset.node, stop = b.dataset.on === "1";
-    var st = row.querySelector("[data-cstate]");
-    row.dataset.busy = "1"; b.disabled = true; st.textContent = "Mengirim perintah…";
+    var node = b.dataset.node, stop = b.dataset.on === "1";
+    cariBusy[node] = true; delete cariMsg[node]; renderNodes();
     fetch("/api/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: node, seconds: stop ? 0 : 60 }) })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
-      .then(function () { delete row.dataset.busy; b.disabled = false; poll(); })
-      .catch(function (err) { delete row.dataset.busy; b.disabled = false; st.textContent = "Gagal: " + err.message; });
+      .then(function () { delete cariBusy[node]; poll(); })
+      .catch(function (err) { delete cariBusy[node]; cariMsg[node] = "Gagal: " + err.message; renderNodes(); });
   });
   $("buzz").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-lv]");

@@ -176,4 +176,5 @@ td.t { white-space: nowrap; }
 #map .dim { opacity: .15; }
 .badge.gnss-on { color: #0d4f8a; background: #dcecfb; border-color: #7fb0e0; }
 .badge.gnss-off { color: var(--muted); background: var(--ground); border-color: var(--line); }
-#cari .btn { width: 100%; }
+.node-actions { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.node-actions .btn { width: 100%; }
