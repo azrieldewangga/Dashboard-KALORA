@@ -7,9 +7,10 @@ Pembacaan dijalankan langsung. Penulisan ditampung dan dikirim sekaligus (dalam 
 transaksi) saat commit().
 """
 import base64
+import http.client
 import json
-import urllib.error
-import urllib.request
+import threading
+import urllib.parse
 
 
 class TursoError(Exception):
@@ -84,11 +85,42 @@ def _dec(c):
     return c.get("value")
 
 
+# Koneksi HTTP dipakai ulang antar panggilan (keep-alive) agar tidak handshake TLS tiap query.
+_http = {"conn": None, "key": None}
+_http_lock = threading.Lock()
+
+
+def _post(https, host, path, payload, headers, timeout):
+    key = (https, host)
+    with _http_lock:
+        for attempt in (1, 2):
+            conn = _http["conn"]
+            if conn is None or _http["key"] != key:
+                cls = http.client.HTTPSConnection if https else http.client.HTTPConnection
+                conn = _http["conn"] = cls(host, timeout=timeout)
+                _http["key"] = key
+            try:
+                conn.request("POST", path, body=payload, headers=headers)
+                resp = conn.getresponse()
+                return resp.status, resp.read()
+            except (OSError, http.client.HTTPException) as e:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                _http["conn"] = None
+                if attempt == 2:
+                    raise TursoError(f"Tidak bisa menghubungi Turso: {e}")
+
+
 class Connection:
     def __init__(self, url, token, timeout=15):
         if url.startswith("libsql://"):
             url = "https://" + url[len("libsql://"):]
-        self._endpoint = url.rstrip("/") + "/v2/pipeline"
+        u = urllib.parse.urlsplit(url.rstrip("/"))
+        self._https = u.scheme == "https"
+        self._host = u.netloc
+        self._path = (u.path or "") + "/v2/pipeline"
         self._token = token
         self._timeout = timeout
         self._pending = []   # (sql, args) penulisan yang menunggu commit()
@@ -97,16 +129,12 @@ class Connection:
     def _pipeline(self, stmts):
         body = {"requests": [{"type": "execute", "stmt": {"sql": s, "args": [_enc(a) for a in (args or ())]}}
                              for s, args in stmts] + [{"type": "close"}]}
-        req = urllib.request.Request(
-            self._endpoint, data=json.dumps(body).encode("utf-8"), method="POST",
-            headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            raise TursoError(f"Turso HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
-        except (urllib.error.URLError, OSError) as e:
-            raise TursoError(f"Tidak bisa menghubungi Turso: {e}")
+        payload = json.dumps(body).encode("utf-8")
+        headers = {"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"}
+        status, raw = _post(self._https, self._host, self._path, payload, headers, self._timeout)
+        if status != 200:
+            raise TursoError(f"Turso HTTP {status}: {raw.decode('utf-8', 'replace')[:300]}")
+        data = json.loads(raw.decode("utf-8"))
         out = []
         for r in data.get("results", [])[:len(stmts)]:
             if r.get("type") == "error":

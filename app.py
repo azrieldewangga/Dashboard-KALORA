@@ -58,6 +58,13 @@ _last_status = {}   # node_id -> (status, kondisi) terakhir (cache; diisi dari D
 _track = {}         # node_id -> state debounce G1/G2 (lihat evaluate())
 
 
+def _kv():
+    """Seluruh tabel kv (kecil), dibaca sekali per request lalu di-cache di g."""
+    if "kv" not in g:
+        g.kv = {r["k"]: r["v"] for r in get_db().execute("SELECT k, v FROM kv")}
+    return g.kv
+
+
 class StateMap:
     """Peta node_id -> dict. Di memori bila SQLite lokal; di tabel kv bila Turso
     (supaya perintah dashboard sampai ke instance serverless yang melayani ESP32)."""
@@ -69,15 +76,18 @@ class StateMap:
     def get(self, node_id):
         if not USE_TURSO:
             return self._mem.get(node_id)
-        row = get_db().execute("SELECT v FROM kv WHERE k=?", (f"{self.name}:{node_id}",)).fetchone()
-        return json.loads(row["v"]) if row else None
+        v = _kv().get(f"{self.name}:{node_id}")
+        return json.loads(v) if v else None
 
     def pop(self, node_id, default=None):
         if not USE_TURSO:
             return self._mem.pop(node_id, default)
-        db = get_db()
-        db.execute("DELETE FROM kv WHERE k=?", (f"{self.name}:{node_id}",))
-        db.commit()
+        key = f"{self.name}:{node_id}"
+        if key in _kv():   # hapus hanya bila ada (hemat panggilan jaringan)
+            db = get_db()
+            db.execute("DELETE FROM kv WHERE k=?", (key,))
+            db.commit()
+            _kv().pop(key, None)
         return default
 
     def __setitem__(self, node_id, value):
@@ -93,6 +103,7 @@ class StateMap:
             db.execute("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)",
                        (f"{self.name}:{node_id}", json.dumps(value)))
             db.commit()
+            _kv()[f"{self.name}:{node_id}"] = json.dumps(value)
 
 
 _overrides = StateMap("override")   # node_id -> {"buzzer", "until", "seconds", "set_at", "applied"}
@@ -124,14 +135,11 @@ def _sanitize_config(raw):
 def load_config():
     """Baca config.json (atau tabel kv di Turso); dibaca ulang otomatis bila berubah."""
     if USE_TURSO:
-        if time.time() - _config_cache.get("at", 0) > 5:   # cache singkat, hemat panggilan jaringan
-            try:
-                row = get_db().execute("SELECT v FROM kv WHERE k='config'").fetchone()
-                _config_cache.update(at=time.time(),
-                                     data=_sanitize_config(json.loads(row["v"])) if row else dict(DEFAULT_CONFIG))
-            except (turso.TursoError, ValueError):
-                pass
-        return dict(_config_cache["data"])
+        try:
+            raw = _kv().get("config")
+            return _sanitize_config(json.loads(raw)) if raw else dict(DEFAULT_CONFIG)
+        except (turso.TursoError, ValueError):
+            return dict(DEFAULT_CONFIG)
     try:
         mtime = os.path.getmtime(CONFIG_PATH)
     except OSError:
@@ -155,7 +163,7 @@ def save_config(data):
         db = get_db()
         db.execute("INSERT OR REPLACE INTO kv (k, v) VALUES ('config', ?)", (json.dumps(data),))
         db.commit()
-        _config_cache.update(at=time.time(), data=dict(data))
+        _kv()["config"] = json.dumps(data)
         return
     tmp = CONFIG_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
