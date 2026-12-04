@@ -46,6 +46,8 @@ FILTERS = set(KONDISI) | {"gabungan"}
 # Node yang disembunyikan dari dashboard (kartu, peta, filter, riwayat). Datanya tetap
 # tersimpan di database; hapus dari daftar ini untuk menampilkannya lagi.
 HIDDEN_NODES = ("KALORA-03",)
+# Kalung yang selalu punya kartu di dashboard, walau belum pernah mengirim data.
+EXPECTED_NODES = ("KALORA-01", "KALORA-02")
 _HIDE_SQL = "node_id NOT IN (" + ",".join("?" * len(HIDDEN_NODES)) + ")" if HIDDEN_NODES else "1=1"
 
 # Skenario pemicu (G1, G2, G4)
@@ -549,8 +551,28 @@ def api_latest():
         HIDDEN_NODES,
     ).fetchall()
     now = now_utc()
-    return jsonify({"server_time": iso(now), "offline_after_s": OFFLINE_AFTER_S,
-                    "nodes": [row_to_node(r, now) for r in rows]})
+    nodes = [row_to_node(r, now) for r in rows]
+    seen = {n["node_id"] for n in nodes}
+    nodes += [placeholder_node(nid) for nid in EXPECTED_NODES if nid not in seen]
+    nodes.sort(key=lambda n: n["node_id"])
+    return jsonify({"server_time": iso(now), "offline_after_s": OFFLINE_AFTER_S, "nodes": nodes})
+
+
+def placeholder_node(node_id):
+    """Kartu kosong untuk kalung yang belum pernah mengirim data (ditampilkan sebagai offline)."""
+    ov = active_override(node_id)
+    sr = active_search(node_id)
+    return {
+        "node_id": node_id, "never_seen": True,
+        "status": "offline", "last_status": None, "seconds_ago": None, "received_at": None,
+        "seq": None, "uptime_s": None, "label": "belum_ada", "hist": {}, "activity": None,
+        "gps": {"mode": None, "lat": None, "lon": None, "sats": None, "hdop": None},
+        "wifi_rssi": None, "neighbors": [], "kondisi": [], "gnss": {"on": False, "reason": ""},
+        "buzzer": 0, "reason": "Belum pernah mengirim data.",
+        "override": ({"buzzer": ov["buzzer"], "remaining_s": round(ov["until"] - time.time(), 1),
+                      "applied": ov["applied"]} if ov else None),
+        "search": ({"remaining_s": round(sr["until"] - time.time(), 1), "applied": sr["applied"]} if sr else None),
+    }
 
 
 @app.route("/api/history")

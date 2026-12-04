@@ -127,7 +127,9 @@
         : '<p class="muted" style="margin:0">Tidak ada tetangga BLE terdengar.</p>';
       var gps = n.gps;
       var gpsInfo = (gps.mode === "fix" ? " · " + gps.sats + " satelit, HDOP " + (gps.hdop < 0 ? "?" : num(gps.hdop, 1)) : "");
-      var reason = off
+      var reason = n.never_seen
+        ? "Belum pernah mengirim data. Kartu terisi otomatis setelah kiriman pertama dari ESP32."
+        : off
         ? "Tidak mengirim data lebih dari " + 30 + " detik. Status terakhir: " + (STATUS[n.last_status] || STATUS.offline).label + "."
         : n.reason;
       var ov = "";
@@ -151,13 +153,15 @@
         '<p class="kond"><span class="sub">Kondisi</span> ' + kondisiTags(n.kondisi || []) + "</p>" +
         '<dl class="kv">' +
         "<div><dt>Perilaku terakhir</dt><dd>" + esc(BEHAV[n.label] || n.label) + "</dd></div>" +
-        "<div><dt>RSSI Wi-Fi</dt><dd>" + num(n.wifi_rssi) + " dBm</dd></div>" +
+        "<div><dt>RSSI Wi-Fi</dt><dd>" + (n.wifi_rssi == null ? "-" : num(n.wifi_rssi) + " dBm") + "</dd></div>" +
         "<div><dt>Buzzer saat ini</dt><dd>" + n.buzzer + " · " + BUZ[n.buzzer] + "</dd></div>" +
-        '<div><dt>Mode GNSS</dt><dd><span class="badge ' + esc(gps.mode) + '">' + esc(GPS[gps.mode] || gps.mode) + "</span>" + esc(gpsInfo) + "</dd></div>" +
+        '<div><dt>Mode GNSS</dt><dd>' + (gps.mode
+          ? '<span class="badge ' + esc(gps.mode) + '">' + esc(GPS[gps.mode] || gps.mode) + "</span>" + esc(gpsInfo)
+          : "-") + "</dd></div>" +
         "<div><dt>Perintah GNSS</dt><dd>" + (n.gnss && n.gnss.on
           ? '<span class="badge gnss-on">Nyala</span> ' + esc(n.gnss.reason)
           : '<span class="badge gnss-off">Mati</span>') + "</dd></div>" +
-        "<div><dt>Terakhir terlihat</dt><dd>" + esc(ago(n.seconds_ago)) + "</dd></div>" +
+        "<div><dt>Terakhir terlihat</dt><dd>" + (n.seconds_ago == null ? "Belum pernah" : esc(ago(n.seconds_ago))) + "</dd></div>" +
         "</dl>" + ov +
         '<div><p class="sub">Tetangga BLE</p>' + nb + "</div>" + cari +
         "</div></article>";
@@ -181,8 +185,9 @@
     var box = $("map");
     var fenceR = rssiToM(thresholds.ambang_wifi_luar, WIFI_MODEL);
     var bleMax = rssiToM(thresholds.ambang_ble_jauh, BLE_MODEL);
-    var items = nodes.map(function (n, i) {
-      var ang = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(nodes.length, 1) + 0.35;
+    var onMap = nodes.filter(function (n) { return n.wifi_rssi != null; });   // belum pernah kirim = tidak digambar
+    var items = onMap.map(function (n, i) {
+      var ang = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(onMap.length, 1) + 0.35;
       var dist = rssiToM(n.wifi_rssi, WIFI_MODEL);
       var best = n.neighbors.length ? n.neighbors.reduce(function (a, b) { return b.rssi > a.rssi ? b : a; }) : null;
       var bleR = best ? rssiToM(best.rssi, BLE_MODEL) : bleMax;
@@ -216,7 +221,7 @@
         (it.alarm && !off ? " · buzzer!" : "") + "</text></g>";
     });
     svg += "</svg>";
-    if (!nodes.length) svg += '<p class="empty map-empty">Menunggu data kalung…</p>';
+    if (!onMap.length) svg += '<p class="empty map-empty">Menunggu data kalung…</p>';
     box.innerHTML = svg;
   }
 
