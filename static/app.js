@@ -92,6 +92,20 @@
   $("filter-kondisi").addEventListener("change", function () { filter.k = this.value; applyFilter(); });
 
   /* -------- kartu node -------- */
+  /* KALORA-02 belum punya sensor gerak & GNSS yang siap: tampilkan nilai bawaan.
+     RSSI Wi-Fi, tetangga BLE, status, kondisi, buzzer, dan perintah GNSS tetap data asli. */
+  var DUMMY = {
+    "KALORA-02": { label: "diam", gps: { mode: "simulasi", lat: null, lon: null, sats: 0, hdop: -1 } }
+  };
+  function withDummy(n) {
+    var d = DUMMY[n.node_id];
+    if (!d) return n;
+    var o = {};
+    for (var k in n) o[k] = n[k];
+    for (var k2 in d) o[k2] = d[k2];
+    return o;
+  }
+
   function renderNodes() {
     var box = $("nodes");
     if (!nodes.length) {
@@ -103,7 +117,7 @@
       box.innerHTML = '<p class="empty">Tidak ada kalung yang cocok dengan filter ini.</p>';
       return;
     }
-    box.innerHTML = shown.map(function (n) {
+    box.innerHTML = shown.map(withDummy).map(function (n) {
       var st = STATUS[n.status] || STATUS.offline;
       var off = n.status === "offline";
       var nb = n.neighbors.length
@@ -137,7 +151,6 @@
         '<p class="kond"><span class="sub">Kondisi</span> ' + kondisiTags(n.kondisi || []) + "</p>" +
         '<dl class="kv">' +
         "<div><dt>Perilaku terakhir</dt><dd>" + esc(BEHAV[n.label] || n.label) + "</dd></div>" +
-        "<div><dt>Indeks aktivitas (ODBA)</dt><dd>" + num(n.activity, 2) + " g</dd></div>" +
         "<div><dt>RSSI Wi-Fi</dt><dd>" + num(n.wifi_rssi) + " dBm</dd></div>" +
         "<div><dt>Buzzer saat ini</dt><dd>" + n.buzzer + " · " + BUZ[n.buzzer] + "</dd></div>" +
         '<div><dt>Mode GNSS</dt><dd><span class="badge ' + esc(gps.mode) + '">' + esc(GPS[gps.mode] || gps.mode) + "</span>" + esc(gpsInfo) + "</dd></div>" +

@@ -43,6 +43,11 @@ KONDISI = ("terpisah_kawanan", "keluar_zona")
 KONDISI_LABEL = {"terpisah_kawanan": "terpisah kawanan", "keluar_zona": "keluar zona"}
 FILTERS = set(KONDISI) | {"gabungan"}
 
+# Node yang disembunyikan dari dashboard (kartu, peta, filter, riwayat). Datanya tetap
+# tersimpan di database; hapus dari daftar ini untuk menampilkannya lagi.
+HIDDEN_NODES = ("KALORA-03",)
+_HIDE_SQL = "node_id NOT IN (" + ",".join("?" * len(HIDDEN_NODES)) + ")" if HIDDEN_NODES else "1=1"
+
 # Skenario pemicu (G1, G2, G4)
 ZONA_KIRIMAN = 2      # G1: keluar zona setelah 2 kiriman berturut-turut di bawah ambang, aman lagi setelah 2 kiriman di atas
 PISAH_DETIK = 30      # G2: terpisah kawanan bila kondisinya bertahan >= 30 detik
@@ -538,8 +543,10 @@ def api_latest():
     db = get_db()
     rows = db.execute(
         """SELECT r.* FROM readings r
-           JOIN (SELECT node_id, MAX(id) AS mid FROM readings GROUP BY node_id) m ON r.id = m.mid
-           ORDER BY r.node_id"""
+           JOIN (SELECT node_id, MAX(id) AS mid FROM readings WHERE """ + _HIDE_SQL + """
+                 GROUP BY node_id) m ON r.id = m.mid
+           ORDER BY r.node_id""",
+        HIDDEN_NODES,
     ).fetchall()
     now = now_utc()
     return jsonify({"server_time": iso(now), "offline_after_s": OFFLINE_AFTER_S,
@@ -551,6 +558,8 @@ def api_history():
     node_id = request.args.get("node_id", "").strip()
     if not node_id:
         raise BadRequest("Parameter 'node_id' wajib diisi.")
+    if node_id in HIDDEN_NODES:
+        return jsonify({"node_id": node_id, "minutes": 0, "points": []})
     try:
         minutes = float(request.args.get("minutes", 30))
     except ValueError:
@@ -582,7 +591,7 @@ def api_events():
         offset = max(int(request.args.get("offset", 0)), 0)
     except ValueError:
         raise BadRequest("Parameter 'limit' dan 'offset' harus berupa bilangan bulat.")
-    where, args = [], []
+    where, args = [_HIDE_SQL], list(HIDDEN_NODES)
     kondisi = request.args.get("kondisi", "").strip()
     if kondisi:
         if kondisi not in FILTERS:
