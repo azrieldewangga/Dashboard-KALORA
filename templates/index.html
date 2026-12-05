@@ -3,101 +3,121 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#12302a">
 <title>KALORA Dashboard</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="app">
 <div id="banner" class="banner" role="alert" hidden>
   <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 10v4.5M12 17.4v.1"/></svg>
   <span id="banner-text">Server tidak dapat dihubungi. Data di layar mungkin sudah usang; mencoba lagi otomatis.</span>
 </div>
 
-<header class="top">
-  <div class="brand">
-    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="16" cy="16" r="3.5" fill="currentColor"/><path d="M16 2v5M16 25v5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-    <div>
-      <h1>KALORA Dashboard</h1>
-      <p>Pemantauan kalung ternak ESP32</p>
-    </div>
-  </div>
-  <div class="top-right">
-    <div class="conn" id="conn" data-state="wait"><span class="dot"></span><span id="conn-text">Menghubungkan…</span></div>
-    <form method="post" action="/logout"><button type="submit" class="btn logout">Keluar</button></form>
-  </div>
-</header>
+<div class="shell">
+  <nav class="rail" aria-label="Navigasi dashboard">
+    <a class="rail-logo" href="#peta" aria-label="KALORA Dashboard, ke peta">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="16" cy="16" r="3.5" fill="currentColor"/><path d="M16 2v5M16 25v5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+    </a>
+    <ul class="rail-links">
+      <li><a href="#peta"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4Z"/><path d="M9 4v14M15 6v14"/></svg><span>Peta</span></a></li>
+      <li><a href="#kalung"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/></svg><span>Kalung</span></a></li>
+      <li><a href="#riwayat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Riwayat</span></a></li>
+      <li><a href="#pengaturan"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Atur</span></a></li>
+    </ul>
+    <form method="post" action="/logout" class="rail-out">
+      <button type="submit" class="rail-btn">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14"/><path d="M10 8l-4 4 4 4M6 12h10"/></svg>
+        <span>Keluar</span>
+      </button>
+    </form>
+  </nav>
 
-<div class="layout">
-  <main>
-    <section class="panel filter" aria-labelledby="h-filter">
-      <h2 id="h-filter">Filter kondisi</h2>
-      <div class="filter-row">
-        <label class="search">Node
+  <div class="work">
+    <header class="bar">
+      <div class="bar-title">
+        <h1>Pantauan kawanan</h1>
+        <p class="filter-note" id="filter-note">Filter berlaku untuk kartu kalung, peta, dan riwayat. Kedua dropdown bisa dipakai bersamaan.</p>
+      </div>
+      <section class="filter" aria-labelledby="h-filter">
+        <h2 id="h-filter" class="sr-only">Filter kondisi</h2>
+        <label class="field">Node
           <select id="filter-node"><option value="">Semua node</option></select>
         </label>
-        <label class="search">Kondisi
+        <label class="field">Kondisi
           <select id="filter-kondisi">
             <option value="">Semua kondisi</option>
             <option value="terpisah_kawanan">Terpisah dari kawanan</option>
             <option value="keluar_zona">Keluar zona</option>
           </select>
         </label>
-      </div>
-      <p class="note" id="filter-note">Filter berlaku untuk kartu kalung, peta, dan riwayat. Kedua dropdown bisa dipakai bersamaan.</p>
-    </section>
+      </section>
+      <div class="conn" id="conn" data-state="wait"><span class="dot"></span><span id="conn-text">Menghubungkan…</span></div>
+    </header>
 
-    <section aria-labelledby="h-node">
-      <h2 id="h-node">Kalung ternak</h2>
-      <div id="nodes" class="nodes"><p class="empty">Menunggu data pertama dari ESP32 atau simulator…</p></div>
-    </section>
-
-    <section class="split" aria-label="Peta dan kejadian">
-      <div class="panel map-panel">
-        <h2>Digital fencing</h2>
+    <section class="stage" aria-label="Peta dan kalung">
+      <div class="panel map-panel" id="peta">
+        <div class="panel-head">
+          <h2>Pagar digital</h2>
+          <ul class="legend">
+            <li><span class="lg fence"></span>Pagar dari ambang RSSI Wi-Fi; di luar pagar, buzzer berbunyi</li>
+            <li><span class="lg ble"></span>Radius BLE ke tetangga terkuat</li>
+            <li><span class="lg ble-none"></span>Tanpa tetangga BLE</li>
+          </ul>
+        </div>
         <div id="map" role="img" aria-label="Pagar digital Wi-Fi dan radius BLE tiap kalung"></div>
-        <ul class="legend">
-          <li><span class="lg fence"></span>Pagar digital (dari ambang RSSI Wi-Fi). Kalung di luar pagar → buzzer berbunyi</li>
-          <li><span class="lg ble"></span>Radius BLE: perkiraan jarak ke tetangga terkuat</li>
-          <li><span class="lg ble-none"></span>Tidak ada tetangga BLE (radius ambang BLE)</li>
-        </ul>
-        <p class="note">Jarak diperkirakan dari RSSI dengan model log-distance; RSSI tidak memberi arah, jadi tiap kalung ditempatkan pada arah tetap.</p>
+        <p class="note map-note">Posisi adalah perkiraan, bukan GPS: jarak dihitung dari RSSI dengan model log-distance. RSSI tidak memberi arah, jadi tiap kalung ditempatkan pada arah tetap.</p>
+      </div>
+
+      <div class="side-col">
+        <section class="panel buzz-panel" id="buzzer" aria-labelledby="h-buzz">
+          <div class="panel-head">
+            <h2 id="h-buzz">Nyalakan Buzzer</h2>
+            <p class="buzz-note">Bunyi 10 detik, berlaku di kiriman ESP32 berikutnya (±10 detik)</p>
+          </div>
+          <div id="buzz" class="buzz"><p class="empty">Belum ada node.</p></div>
+        </section>
+
+        <section class="panel roster" id="kalung" aria-labelledby="h-node">
+          <div class="panel-head"><h2 id="h-node">Kalung ternak</h2></div>
+          <div id="nodes" class="nodes"><p class="empty">Menunggu data pertama dari ESP32 atau simulator…</p></div>
+        </section>
       </div>
     </section>
 
-    <section aria-labelledby="h-ev">
-      <h2 id="h-ev">Riwayat perubahan status</h2>
-      <div class="panel table-wrap">
-        <table>
-          <thead><tr><th>Waktu</th><th>Node</th><th>Perubahan status</th><th>Kondisi</th><th>Alasan</th></tr></thead>
-          <tbody id="events"><tr><td colspan="5" class="empty">Belum ada kejadian.</td></tr></tbody>
-        </table>
+    <div class="lower">
+      <section class="panel history" id="riwayat" aria-labelledby="h-ev">
+        <div class="panel-head"><h2 id="h-ev">Riwayat perubahan status</h2></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Waktu</th><th>Node</th><th>Perubahan status</th><th>Kondisi</th><th>Alasan</th></tr></thead>
+            <tbody id="events"><tr><td colspan="5" class="empty">Belum ada kejadian.</td></tr></tbody>
+          </table>
+        </div>
         <nav class="pager" aria-label="Halaman riwayat">
-          <button type="button" class="btn" id="ev-prev">‹ Sebelumnya</button>
+          <button type="button" class="btn" id="ev-prev"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>Sebelumnya</button>
           <span id="ev-info" class="muted">Halaman 1</span>
-          <button type="button" class="btn" id="ev-next">Berikutnya ›</button>
+          <button type="button" class="btn" id="ev-next">Berikutnya<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg></button>
         </nav>
-      </div>
-    </section>
-  </main>
+      </section>
 
-  <aside class="panel settings" aria-labelledby="h-set">
-    <h2 id="h-set">Pengaturan</h2>
-    <form id="cfg-form" novalidate>
-      <label>Ambang Wi-Fi keluar zona (dBm)
-        <input type="number" id="cfg-wifi" step="1" min="-127" max="0" inputmode="numeric">
-        <small>Keluar zona bila RSSI Wi-Fi lebih kecil dari ini pada 2 kiriman berturut-turut.</small>
-      </label>
-      <label>Ambang BLE terpisah kawanan (dBm)
-        <input type="number" id="cfg-ble" step="1" min="-127" max="0" inputmode="numeric">
-        <small>Terpisah bila tetangga terkuat lebih lemah dari ini, atau tidak ada tetangga, selama ≥ 30 detik.</small>
-      </label>
-      <button type="submit" class="btn primary">Simpan ambang</button>
-      <p class="msg" id="cfg-msg" role="status"></p>
-    </form>
+      <aside class="panel settings" id="pengaturan" aria-labelledby="h-set">
+        <div class="panel-head"><h2 id="h-set">Pengaturan</h2></div>
+        <form id="cfg-form" novalidate>
+          <label>Ambang Wi-Fi keluar zona (dBm)
+            <input type="number" id="cfg-wifi" step="1" min="-127" max="0" inputmode="numeric">
+            <small>Keluar zona bila RSSI Wi-Fi lebih kecil dari ini pada 2 kiriman berturut-turut.</small>
+          </label>
+          <label>Ambang BLE terpisah kawanan (dBm)
+            <input type="number" id="cfg-ble" step="1" min="-127" max="0" inputmode="numeric">
+            <small>Terpisah bila tetangga terkuat lebih lemah dari ini, atau tidak ada tetangga, selama ≥ 30 detik.</small>
+          </label>
+          <button type="submit" class="btn primary">Simpan ambang</button>
+          <p class="msg" id="cfg-msg" role="status"></p>
+        </form>
 
-    <h3>Uji buzzer (10 detik)</h3>
-    <p class="note">Perintah baru diterapkan pada kiriman ESP32 berikutnya (maksimal sekitar 10 detik).</p>
-    <div id="buzz" class="buzz"><p class="empty">Belum ada node.</p></div>
-  </aside>
+      </aside>
+    </div>
+  </div>
 </div>
 
 <script src="/static/app.js"></script>
