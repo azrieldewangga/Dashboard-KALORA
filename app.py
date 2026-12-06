@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
 
+import telegram
 import turso
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -576,7 +577,31 @@ def api_data():
             )
         _last_status[d["node_id"]] = (status, packed)
         db.commit()
+        old_set = set(unpack_kondisi(old_k)) if old_k is not None else set()
+        mulai = [k for k in kondisi if k not in old_set]
+    # Notifikasi Telegram saat kondisi baru dimulai (di luar lock; gagal kirim tidak memengaruhi balasan)
+    for k in mulai:
+        telegram.send(notif_kondisi(k, d, cfg, buzzer, received))
     return jsonify({"buzzer": buzzer, "gnss": gnss, "status": status, "reason": reason})
+
+
+def notif_kondisi(k, d, cfg, buzzer, when):
+    node = telegram.esc(d["node_id"])
+    link = telegram.esc(request.url_root)
+    if k == "keluar_zona":
+        return (f"🚨 <b>{node} keluar zona</b>\n"
+                f"Wi-Fi {fmt(d['wifi_rssi'])} dBm (ambang {fmt(cfg['ambang_wifi_luar'])} dBm) · {telegram.waktu(when)}\n"
+                f"Buzzer bip cepat dan GNSS dinyalakan otomatis.\n"
+                f"Dashboard: {link}")
+    best = max(d["neighbors"], key=lambda n: n["rssi"]) if d["neighbors"] else None
+    ble = ("tidak ada tetangga BLE terdengar" if best is None else
+           f"tetangga terkuat {telegram.esc(best['id'])} {fmt(best['rssi'])} dBm (ambang {fmt(cfg['ambang_ble_jauh'])} dBm)")
+    buz = ("bip pendek (ternak diam)" if buzzer == 1 else
+           "bip cepat" if buzzer == 2 else "tidak berbunyi (ternak tidak diam)")
+    return (f"⚠️ <b>{node} terpisah dari kawanan</b>\n"
+            f"{ble} selama ≥ {PISAH_DETIK} detik · {telegram.waktu(when)}\n"
+            f"GNSS dinyalakan, buzzer {buz}.\n"
+            f"Dashboard: {link}")
 
 
 def row_to_node(r, now):
@@ -749,8 +774,26 @@ def api_search():
             _search.pop(node_id, None)
             return jsonify({"ok": True, "node_id": node_id, "search": None})
         _search[node_id] = {"until": time.time() + seconds, "seconds": seconds, "applied": False}
+    telegram.send(f"🔎 <b>Mode cari diaktifkan untuk {telegram.esc(node_id)}</b>\n"
+                  f"Oleh {telegram.esc(session.get('user', '-'))} · {fmt(seconds)} detik · {telegram.waktu()}\n"
+                  f"Buzzer bip cepat dan GNSS menyala pada kiriman ESP32 berikutnya.\n"
+                  f"Dashboard: {telegram.esc(request.url_root)}")
     return jsonify({"ok": True, "node_id": node_id, "seconds": seconds,
                     "note": "Mode cari (buzzer bip cepat + GNSS nyala) diterapkan pada kiriman ESP32 berikutnya."})
+
+
+@app.route("/api/telegram")
+def api_telegram():
+    return jsonify({"ready": telegram.READY})
+
+
+@app.route("/api/telegram/test", methods=["POST"])
+def api_telegram_test():
+    ok, err = telegram.send(f"✅ <b>Notifikasi uji KALORA</b>\n"
+                            f"Bot terhubung. Dikirim oleh {telegram.esc(session.get('user', '-'))} · {telegram.waktu()}")
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 502 if telegram.READY else 503
+    return jsonify({"ok": True})
 
 
 @app.route("/api/command", methods=["POST"])

@@ -186,6 +186,28 @@
   function fmtM(d) { return d < 10 ? d.toFixed(1) + " m" : Math.round(d) + " m"; }
 
   var VW = 640, VH = 400;
+  /* Kepala sapi untuk penanda kalung (viewBox 100 x 84, titik tengah kepala ~ (50, 48)). */
+  var COW_W = 30, COW_H = COW_W * 84 / 100;
+  var COW_DEFS = '<defs>' +
+    '<clipPath id="cow-clip"><path d="M28 22Q50 14 72 22Q82 26 80 46V66Q80 80 66 80H34Q20 80 20 66V46Q18 26 28 22Z"/></clipPath>' +
+    '<symbol id="cow" viewBox="0 0 100 84">' +
+      '<g stroke="#2b2325" stroke-width="4" stroke-linejoin="round">' +
+        '<ellipse cx="34" cy="15" rx="6" ry="9" transform="rotate(-18 34 15)" fill="#6b6264"/>' +
+        '<ellipse cx="66" cy="15" rx="6" ry="9" transform="rotate(18 66 15)" fill="#6b6264"/>' +
+        '<ellipse cx="15" cy="40" rx="14" ry="8.5" transform="rotate(-22 15 40)" fill="#5d5557"/>' +
+        '<ellipse cx="85" cy="40" rx="14" ry="8.5" transform="rotate(22 85 40)" fill="#5d5557"/>' +
+      '</g>' +
+      '<g clip-path="url(#cow-clip)">' +
+        '<rect x="18" y="14" width="64" height="68" fill="#fff"/>' +
+        '<path d="M18 30Q36 14 52 22Q58 38 42 46Q30 52 18 48Z" fill="#6b6264"/>' +
+        '<ellipse cx="68" cy="30" rx="9" ry="7" fill="#6b6264"/>' +
+        '<ellipse cx="82" cy="54" rx="5" ry="7" fill="#6b6264"/>' +
+        '<path d="M18 61Q50 54 82 61V84H18Z" fill="#f7c6d1"/>' +
+      '</g>' +
+      '<path d="M28 22Q50 14 72 22Q82 26 80 46V66Q80 80 66 80H34Q20 80 20 66V46Q18 26 28 22Z" fill="none" stroke="#2b2325" stroke-width="4.5" stroke-linejoin="round"/>' +
+      '<circle cx="39" cy="54" r="4.6" fill="#2b2325"/><circle cx="61" cy="54" r="4.6" fill="#2b2325"/>' +
+      '<ellipse cx="45.5" cy="69" rx="1.8" ry="1.4" fill="#d58698"/><ellipse cx="54.5" cy="69" rx="1.8" ry="1.4" fill="#d58698"/>' +
+    '</symbol></defs>';
   function renderMap() {
     var box = $("map");
     var fenceR = rssiToM(thresholds.ambang_wifi_luar, WIFI_MODEL);
@@ -204,7 +226,7 @@
     var s = (Math.min(VW, VH) / 2 - 16) / R;   // px per meter
     var cx = VW / 2, cy = VH / 2;
 
-    var svg = '<svg viewBox="0 0 ' + VW + " " + VH + '" preserveAspectRatio="xMidYMid meet">';
+    var svg = '<svg viewBox="0 0 ' + VW + " " + VH + '" preserveAspectRatio="xMidYMid meet">' + COW_DEFS;
     svg += '<circle class="fence" cx="' + cx + '" cy="' + cy + '" r="' + (fenceR * s).toFixed(1) + '"><title>Pagar digital: ' +
       fmtM(fenceR) + " (ambang Wi-Fi " + thresholds.ambang_wifi_luar + " dBm)</title></circle>";
     svg += '<text class="fence-lbl" x="' + cx + '" y="' + (cy - fenceR * s - 6).toFixed(1) + '">Pagar ' + fmtM(fenceR) + "</text>";
@@ -220,9 +242,12 @@
         "\n" + (it.best ? "Tetangga BLE terkuat " + it.best.id + " " + num(it.best.rssi) + " dBm ≈ " + fmtM(it.bleR) : "Tidak ada tetangga BLE");
       svg += '<g class="collar' + (off ? " off" : "") + (matchNode(n) ? "" : " dim") + (it.alarm && !off ? " alarm" : "") + '"><title>' + esc(tip) + "</title>";
       svg += '<circle class="' + bleCls + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + Math.max(it.bleR * s, 4).toFixed(1) + '"/>';
-      if (it.alarm && !off) svg += '<circle class="pulse" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="9"/>';
-      svg += '<circle class="dot" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="7" fill="' + col + '"/>';
-      svg += '<text class="lbl" x="' + (x + 11).toFixed(1) + '" y="' + (y + 4).toFixed(1) + '">' + esc(n.node_id) +
+      if (it.alarm && !off) svg += '<circle class="pulse" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="20"/>';
+      // lingkaran warna status di belakang kepala sapi
+      svg += '<circle class="dot" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="20" fill="' + col + '"/>';
+      svg += '<use class="cow" href="#cow" x="' + (x - COW_W / 2).toFixed(1) + '" y="' + (y - COW_H * 48 / 84).toFixed(1) +
+        '" width="' + COW_W + '" height="' + COW_H.toFixed(1) + '"/>';
+      svg += '<text class="lbl" x="' + (x + 25).toFixed(1) + '" y="' + (y + 4).toFixed(1) + '">' + esc(n.node_id) +
         (it.alarm && !off ? " · buzzer!" : "") + "</text></g>";
     });
     svg += "</svg>";
@@ -329,6 +354,25 @@
     }).catch(function () { setConn(false); });
   }
 
-  renderMap(); loadConfig();
+  /* -------- notifikasi Telegram -------- */
+  function loadTelegram() {
+    getJSON("/api/telegram").then(function (t) {
+      $("tg-state").textContent = t.ready
+        ? "Aktif. Pesan dikirim saat kalung keluar zona, terpisah dari kawanan, atau mode cari diaktifkan."
+        : "Belum diatur. Isi TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID di server, lalu jalankan ulang server.";
+      $("tg-test").disabled = !t.ready;
+    }).catch(function () { $("tg-state").textContent = "Status Telegram tidak dapat dibaca."; });
+  }
+  $("tg-test").addEventListener("click", function () {
+    var b = this, msg = $("tg-msg");
+    b.disabled = true; msg.className = "msg"; msg.textContent = "Mengirim…";
+    fetch("/api/telegram/test", { method: "POST" })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
+      .then(function () { msg.className = "msg ok"; msg.textContent = "Terkirim. Cek chat Telegram-mu."; })
+      .catch(function (err) { msg.className = "msg err"; msg.textContent = err.message; })
+      .then(function () { b.disabled = false; });
+  });
+
+  renderMap(); loadConfig(); loadTelegram();
   poll(); setInterval(poll, 3000);
 })();

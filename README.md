@@ -106,3 +106,14 @@ Masukkan nilai itu pada panel Pengaturan dan simpan. Ambang berlaku mulai kirima
 | `GET /` | Halaman dashboard |
 
 Override buzzer dari dashboard disimpan di memori dan baru dikirim pada kiriman ESP32 berikutnya (paling lama sekitar 10 detik). Memulai ulang server menghapusnya.
+
+## Notifikasi Telegram
+
+Server mengirim pesan Telegram saat kalung **keluar zona**, **terpisah dari kawanan**, atau saat **mode cari diaktifkan** dari dashboard. Pesan hanya dikirim saat kondisi baru dimulai, tidak di setiap kiriman. Fitur ini aktif bila dua environment variable berikut diisi, dan diam saja bila kosong:
+
+| Variabel | Isi |
+| --- | --- |
+| `TELEGRAM_BOT_TOKEN` | Token bot dari @BotFather |
+| `TELEGRAM_CHAT_ID` | ID chat penerima (lihat `https://api.telegram.org/bot<TOKEN>/getUpdates` setelah mengirim pesan ke bot) |
+
+Tombol "Kirim notifikasi uji" di panel Pengaturan dipakai untuk mengecek token dan chat ID.
