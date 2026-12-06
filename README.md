@@ -18,7 +18,7 @@ Parameter bawaan untuk Wi-Fi adalah RSSI@1m = -40 dBm dan n = 2,5, sedangkan unt
 
 ## Teknologi
 
-Backend memakai Flask dan SQLite. Tampilan memakai HTML dan JavaScript biasa dengan peta berbasis SVG, sehingga dapat dibuka tanpa koneksi internet. Perangkat keras berupa kalung ESP32 yang mengirim data lewat HTTP berformat JSON. Firmware ESP32 berada di luar repo ini.
+Backend memakai Turso. Tampilan memakai HTML dan JavaScript biasa dengan peta berbasis SVG, sehingga dapat dibuka tanpa koneksi internet. Perangkat keras berupa kalung ESP32 yang mengirim data lewat HTTP berformat JSON. Firmware ESP32 berada di luar repo ini.
 
 ## Status Node
 
