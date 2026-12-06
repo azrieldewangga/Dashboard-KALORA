@@ -284,7 +284,16 @@
     cariBusy[node] = true; delete cariMsg[node]; renderNodes();
     fetch("/api/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: node, seconds: stop ? 0 : 60 }) })
       .then(authCheck).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
-      .then(function () { delete cariBusy[node]; poll(); })
+      .then(function (j) {
+        delete cariBusy[node];
+        // tampilkan hasil notifikasi Telegram di kartu selama 20 detik
+        if (j.telegram && !stop) {
+          cariMsg[node] = j.telegram.ok ? "Mode cari aktif. Notifikasi Telegram terkirim."
+            : "Mode cari aktif, tetapi notifikasi Telegram gagal: " + j.telegram.error;
+          setTimeout(function () { delete cariMsg[node]; renderNodes(); }, 20000);
+        }
+        poll();
+      })
       .catch(function (err) { delete cariBusy[node]; cariMsg[node] = "Gagal: " + err.message; renderNodes(); });
   });
   $("buzz").addEventListener("click", function (e) {

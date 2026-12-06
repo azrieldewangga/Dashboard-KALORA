@@ -774,11 +774,12 @@ def api_search():
             _search.pop(node_id, None)
             return jsonify({"ok": True, "node_id": node_id, "search": None})
         _search[node_id] = {"until": time.time() + seconds, "seconds": seconds, "applied": False}
-    telegram.send(f"🔎 <b>Mode cari diaktifkan untuk {telegram.esc(node_id)}</b>\n"
+    tg_ok, tg_err = telegram.send(f"🔎 <b>Mode cari diaktifkan untuk {telegram.esc(node_id)}</b>\n"
                   f"Oleh {telegram.esc(session.get('user', '-'))} · {fmt(seconds)} detik · {telegram.waktu()}\n"
                   f"Buzzer bip cepat dan GNSS menyala pada kiriman ESP32 berikutnya.\n"
                   f"Dashboard: {telegram.esc(request.url_root)}")
     return jsonify({"ok": True, "node_id": node_id, "seconds": seconds,
+                    "telegram": {"ready": telegram.READY, "ok": tg_ok, "error": tg_err},
                     "note": "Mode cari (buzzer bip cepat + GNSS nyala) diterapkan pada kiriman ESP32 berikutnya."})
 
 
