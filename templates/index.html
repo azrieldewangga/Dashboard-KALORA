@@ -115,12 +115,18 @@
           <p class="msg" id="cfg-msg" role="status"></p>
         </form>
 
-        <div class="tg">
-          <h3>Notifikasi Telegram</h3>
+        <section class="tg" aria-labelledby="h-tg">
+          <div class="tg-head">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4 3.5 11.2l6 2.3M21 4l-3.2 15.5-8.3-6M21 4 9.5 13.5v5.3l3-3.2"/></svg>
+            <h3 id="h-tg">Notifikasi Telegram</h3>
+          </div>
           <p class="note" id="tg-state">Memeriksa…</p>
-          <button type="button" class="btn" id="tg-test">Kirim notifikasi uji</button>
+          <button type="button" class="btn" id="tg-test">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h12M13 6l6 6-6 6"/></svg>
+            Kirim notifikasi uji
+          </button>
           <p class="msg" id="tg-msg" role="status"></p>
-        </div>
+        </section>
 
       </aside>
     </div>

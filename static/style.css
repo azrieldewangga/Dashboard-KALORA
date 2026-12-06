@@ -312,6 +312,12 @@ input::placeholder { color: #6b7771; }
 }
 
 /* notifikasi Telegram */
-.tg { display: grid; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
-.tg h3 { margin: 0; font-size: 1rem; }
-.tg .note { margin: 0; }
+.tg { display: grid; gap: 10px; padding: 16px 18px 18px; border-top: 1px solid var(--line); }
+.tg-head { display: flex; align-items: center; gap: 8px; color: var(--action); }
+.tg-head .ico { width: 20px; height: 20px; }
+.tg h3 { margin: 0; font-size: .94rem; font-weight: 700; color: var(--ink); }
+.tg .note { margin: 0; line-height: 1.45; }
+.tg .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; }
+.tg .btn .ico { width: 18px; height: 18px; }
+.tg .msg:empty { min-height: 0; margin-top: -10px; }
+.settings form .msg:empty { min-height: 0; margin-top: -14px; }
