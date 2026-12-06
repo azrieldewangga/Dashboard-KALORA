@@ -2,3 +2,8 @@
 __pycache__/
 *.db-wal
 *.db-shm
+/ESP32
+.impeccable
+DESIGN.md
+READMEclod.md
+

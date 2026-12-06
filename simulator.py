@@ -7,6 +7,7 @@ Contoh:
   python simulator.py bergerak
 """
 import argparse
+import os
 import json
 import math
 import random
@@ -70,11 +71,14 @@ def build(node, i, t0, scenario):
     }
 
 
+API_KEY = os.environ.get("KALORA_API_KEY", "")
+
+
 def post(url, payload):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-                                 headers={"Content-Type": "application/json"}, method="POST")
+                                 headers={"Content-Type": "application/json", "X-API-Key": API_KEY}, method="POST")
     t = time.time()
-    with urllib.request.urlopen(req, timeout=3) as r:
+    with urllib.request.urlopen(req, timeout=20) as r:
         body = r.read().decode()
     return body, (time.time() - t) * 1000
 

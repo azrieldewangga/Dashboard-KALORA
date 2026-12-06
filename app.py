@@ -5,7 +5,9 @@ Jalankan:  python app.py   (host 0.0.0.0, port 5000)
 import hashlib
 import hmac
 import json
+import math
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -62,6 +64,18 @@ CARI_DETIK = 60       # G4: mode cari dari dashboard aktif 60 detik (bisa dihent
 app = Flask(__name__)
 app.json.ensure_ascii = False
 app.json.sort_keys = False
+# Batas ukuran body request (payload ESP32 normal < 2 KB).
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+
+# ------------------------------------------------------------ keamanan API
+# Kunci perangkat ESP32 (header X-API-Key). Boleh beberapa, dipisah koma, untuk rotasi kunci.
+# Di Vercel wajib diisi; di lokal, bila kosong, kiriman tanpa kunci tetap diterima (mode demo).
+DEVICE_KEYS = [k.strip() for k in os.environ.get("DEVICE_API_KEY", "").split(",") if k.strip()]
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+# Daftar node_id yang boleh mengirim (dipisah koma). Kosong = semua node_id yang bentuknya sah.
+ALLOWED_NODES = {n.strip() for n in os.environ.get("ALLOWED_NODES", "").split(",") if n.strip()}
+NODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+MAX_NEIGHBORS = 16
 
 # ------------------------------------------------------------------- login
 # Akun dashboard hanya dibaca dari env DASHBOARD_USER / DASHBOARD_PASS (diisi di Vercel).
@@ -83,6 +97,8 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(days=7),
 )
 # Endpoint tanpa login: halaman login, file statis, dan kiriman data dari ESP32.
+LOGIN_MAX_FAIL = 5     # gagal login per IP ...
+LOGIN_WINDOW = 600     # ... dalam 10 menit, lalu dikunci sementara
 PUBLIC_ENDPOINTS = {"login", "static", "api_data"}
 
 _lock = threading.Lock()
@@ -260,6 +276,11 @@ def init_db():
             new_status TEXT NOT NULL,
             reason TEXT
         );
+        CREATE TABLE IF NOT EXISTS rate_limit (
+            k TEXT PRIMARY KEY,
+            c INTEGER NOT NULL,
+            exp INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS kv (
             k TEXT PRIMARY KEY,
             v TEXT NOT NULL
@@ -285,7 +306,19 @@ class BadRequest(Exception):
 
 
 def is_num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def in_range(v, lo, hi, name):
+    if not lo <= v <= hi:
+        raise BadRequest(f"Field '{name}' di luar jangkauan ({lo} sampai {hi}).")
+    return v
+
+
+def valid_node(v, name="node_id"):
+    if not isinstance(v, str) or not NODE_RE.match(v.strip()):
+        raise BadRequest(f"Field '{name}' harus 1-32 karakter: huruf, angka, '-' atau '_'.")
+    return v.strip()
 
 
 def need(d, key, kind, where="body"):
@@ -306,9 +339,11 @@ def validate_payload(p):
     if not isinstance(p, dict):
         raise BadRequest("Body harus berupa objek JSON.")
     out = {}
-    out["node_id"] = need(p, "node_id", "str").strip()
-    out["seq"] = int(need(p, "seq", "int"))
-    out["uptime_s"] = int(need(p, "uptime_s", "int"))
+    out["node_id"] = valid_node(need(p, "node_id", "str"))
+    if ALLOWED_NODES and out["node_id"] not in ALLOWED_NODES:
+        raise BadRequest("node_id tidak terdaftar.")
+    out["seq"] = in_range(int(need(p, "seq", "int")), 0, 2**31 - 1, "seq")
+    out["uptime_s"] = in_range(int(need(p, "uptime_s", "int")), 0, 2**31 - 1, "uptime_s")
     label = need(p, "label", "str")
     if label not in LABELS:
         raise BadRequest(f"Field 'label' harus salah satu dari {sorted(LABELS)}.")
@@ -319,9 +354,9 @@ def validate_payload(p):
         raise BadRequest("Field 'hist' harus berupa objek.")
     out["hist"] = {}
     for k in ("diam", "merumput", "berjalan"):
-        out["hist"][k] = int(need(hist, k, "int", "hist"))
+        out["hist"][k] = in_range(int(need(hist, k, "int", "hist")), 0, 100000, f"hist.{k}")
 
-    out["activity"] = float(need(p, "activity", "num"))
+    out["activity"] = in_range(float(need(p, "activity", "num")), 0, 1000, "activity")
 
     gps = need(p, "gps", "x")
     if not isinstance(gps, dict):
@@ -335,23 +370,30 @@ def validate_payload(p):
         raise BadRequest("Koordinat 'gps.lat'/'gps.lon' di luar jangkauan.")
     out["gps"] = {
         "mode": mode, "lat": lat, "lon": lon,
-        "sats": int(need(gps, "sats", "int", "gps")),
-        "hdop": float(need(gps, "hdop", "num", "gps")),
+        "sats": in_range(int(need(gps, "sats", "int", "gps")), 0, 255, "gps.sats"),
+        "hdop": in_range(float(need(gps, "hdop", "num", "gps")), -1, 10000, "gps.hdop"),
     }
 
-    out["wifi_rssi"] = float(need(p, "wifi_rssi", "num"))
+    out["wifi_rssi"] = in_range(float(need(p, "wifi_rssi", "num")), -150, 30, "wifi_rssi")
 
     nb = need(p, "neighbors", "x")
     if not isinstance(nb, list):
         raise BadRequest("Field 'neighbors' harus berupa array.")
+    if len(nb) > MAX_NEIGHBORS:
+        raise BadRequest(f"Field 'neighbors' maksimal {MAX_NEIGHBORS} elemen.")
     out["neighbors"] = []
     for i, n in enumerate(nb):
         if not isinstance(n, dict):
             raise BadRequest(f"neighbors[{i}] harus berupa objek.")
+        nid = need(n, "id", "str", f"neighbors[{i}]").strip()
+        if not NODE_RE.match(nid):
+            # Nama BLE berasal dari perangkat sekitar (bisa dipalsukan): lewati entri yang aneh,
+            # jangan tolak seluruh laporan, agar kalung tidak tampak offline karena ulah pihak lain.
+            continue
         out["neighbors"].append({
-            "id": need(n, "id", "str", f"neighbors[{i}]"),
-            "rssi": float(need(n, "rssi", "num", f"neighbors[{i}]")),
-            "age_s": float(need(n, "age_s", "num", f"neighbors[{i}]")),
+            "id": nid,
+            "rssi": in_range(float(need(n, "rssi", "num", f"neighbors[{i}]")), -150, 30, f"neighbors[{i}].rssi"),
+            "age_s": in_range(float(need(n, "age_s", "num", f"neighbors[{i}]")), 0, 86400, f"neighbors[{i}].age_s"),
         })
     return out
 
@@ -484,9 +526,135 @@ def handle_bad(e):
     return jsonify({"error": str(e)}), 400
 
 
+@app.errorhandler(413)
+def too_large(_e):
+    return jsonify({"error": "Body terlalu besar."}), 413
+
+
+@app.errorhandler(500)
+def server_error(_e):
+    return jsonify({"error": "Kesalahan server."}), 500
+
+
+def client_ip():
+    """IP klien. Di Vercel, header x-real-ip / x-forwarded-for diisi oleh platform."""
+    if ON_VERCEL:
+        ip = request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "").split(",")[0]
+        if ip.strip():
+            return ip.strip()
+    return request.remote_addr or "?"
+
+
+# --- rate limiting: jendela tetap, hitungan disimpan di database (tahan lintas instance serverless)
+def rate_count(key):
+    row = get_db().execute("SELECT c FROM rate_limit WHERE k=? AND exp>?", (key, int(time.time()))).fetchone()
+    return row[0] if row else 0
+
+
+def rate_hit(key, window):
+    """Tambah hitungan `key`; jendela baru dimulai bila yang lama sudah lewat. Mengembalikan hitungan terbaru."""
+    now = int(time.time())
+    db = get_db()
+    db.execute(
+        "INSERT INTO rate_limit (k, c, exp) VALUES (?, 1, ?) ON CONFLICT(k) DO UPDATE SET "
+        "c = CASE WHEN exp > ? THEN c + 1 ELSE 1 END, "
+        "exp = CASE WHEN exp > ? THEN exp ELSE excluded.exp END",
+        (key, now + window, now, now))
+    if secrets.randbelow(50) == 0:   # bersihkan sesekali
+        db.execute("DELETE FROM rate_limit WHERE exp < ?", (now,))
+    db.commit()
+    return rate_count(key)
+
+
+def too_many(retry=60):
+    resp = jsonify({"error": "Terlalu banyak permintaan. Coba lagi nanti."})
+    resp.status_code = 429
+    resp.headers["Retry-After"] = str(retry)
+    return resp
+
+
+def limit_user(name, limit, window):
+    """Batas per pengguna dashboard untuk endpoint yang memicu efek samping. None bila lolos."""
+    if rate_hit(f"{name}:{session.get('user') or client_ip()}", window) > limit:
+        return too_many(window)
+    return None
+
+
+# Memori per instance: pagar murah untuk /api/data (terbaik-usaha; ESP32 sudah lolos kunci API)
+_data_hits = {}
+
+
+def data_burst_ok(node_id, limit=60, window=60):
+    now = time.time()
+    hits = [t for t in _data_hits.get(node_id, ()) if now - t < window]
+    if len(hits) >= limit:
+        _data_hits[node_id] = hits
+        return False
+    hits.append(now)
+    _data_hits[node_id] = hits
+    if len(_data_hits) > 500:
+        for k in [k for k, v in _data_hits.items() if not v or now - v[-1] >= window]:
+            _data_hits.pop(k, None)
+    return True
+
+
+def check_device_key():
+    """Verifikasi X-API-Key dari ESP32. Mengembalikan respons error, atau None bila lolos."""
+    if not DEVICE_KEYS:
+        if ON_VERCEL:
+            return jsonify({"error": "Kunci perangkat belum diatur di server (DEVICE_API_KEY)."}), 503
+        return None   # lokal tanpa kunci: mode demo
+    given = request.headers.get("X-API-Key", "").encode()
+    ok = False
+    for k in DEVICE_KEYS:   # bandingkan semua agar waktunya tidak membocorkan kunci mana yang cocok
+        ok |= hmac.compare_digest(given, k.encode())
+    if ok:
+        return None   # jalur normal: tanpa akses database
+    ip_key = f"badkey:{client_ip()}"
+    if rate_count(ip_key) >= 10:
+        return too_many(60)
+    rate_hit(ip_key, 60)
+    return jsonify({"error": "Kunci API tidak valid."}), 401
+
+
+def json_body():
+    """Body JSON objek untuk endpoint dashboard; wajib Content-Type JSON."""
+    if not request.is_json:
+        raise BadRequest("Content-Type harus application/json.")
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise BadRequest("Body harus berupa objek JSON.")
+    return body
+
+
+@app.after_request
+def security_headers(resp):
+    h = resp.headers
+    h.setdefault("X-Content-Type-Options", "nosniff")
+    h.setdefault("X-Frame-Options", "DENY")
+    h.setdefault("Referrer-Policy", "same-origin")
+    h.setdefault("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
+    h.setdefault("Content-Security-Policy",
+                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                 "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+                 "form-action 'self'; base-uri 'self'")
+    if ON_VERCEL:
+        h.setdefault("Strict-Transport-Security", "max-age=31536000")
+    if request.path.startswith("/api/") or request.endpoint == "login":
+        h["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.before_request
 def require_login():
-    if request.endpoint in PUBLIC_ENDPOINTS or session.get("user"):
+    if request.endpoint in PUBLIC_ENDPOINTS:
+        return None
+    if session.get("user"):
+        # Anti-CSRF: POST API dari dashboard wajib membawa header khusus. Header kustom memaksa
+        # preflight CORS, sehingga situs lain tidak bisa mengirimnya dengan cookie pengguna.
+        if request.method == "POST" and request.path.startswith("/api/") \
+                and request.headers.get("X-Requested-With") != "kalora":
+            return jsonify({"error": "Permintaan ditolak (header X-Requested-With)."}), 403
         return None
     if request.path.startswith("/api/"):
         return jsonify({"error": "Sesi berakhir. Silakan masuk lagi."}), 401
@@ -503,7 +671,7 @@ def _safe_next(target):
 @app.route("/login", methods=["GET", "POST"])
 def login():
     nxt = request.values.get("next", "")
-    if request.method == "GET":
+    if request.method != "POST":   # GET dan HEAD (HEAD jangan dihitung sebagai login gagal)
         if session.get("user"):
             return redirect(_safe_next(nxt))
         return render_template("login.html", error=None if LOGIN_READY else NOT_READY_MSG,
@@ -512,8 +680,15 @@ def login():
         return render_template("login.html", error=NOT_READY_MSG, username="", next=nxt), 503
     username = request.form.get("username", "").strip()
     password = request.form.get("password", "")
-    ok = hmac.compare_digest(username.encode(), DASHBOARD_USER.encode()) &         hmac.compare_digest(password.encode(), DASHBOARD_PASS.encode())
+    fail_key = f"login:{client_ip()}"
+    if rate_count(fail_key) >= LOGIN_MAX_FAIL:
+        resp = render_template("login.html", error="Terlalu banyak percobaan gagal. Coba lagi beberapa menit lagi.",
+                               username=username, next=nxt)
+        return resp, 429, {"Retry-After": str(LOGIN_WINDOW)}
+    ok = hmac.compare_digest(username.encode(), DASHBOARD_USER.encode()) \
+        & hmac.compare_digest(password.encode(), DASHBOARD_PASS.encode())
     if not ok:
+        rate_hit(fail_key, LOGIN_WINDOW)
         return render_template("login.html", error="Username atau password salah.",
                                username=username, next=nxt), 401
     session.clear()
@@ -535,10 +710,17 @@ def index():
 
 @app.route("/api/data", methods=["POST"])
 def api_data():
-    payload = request.get_json(silent=True, force=True)
+    denied = check_device_key()
+    if denied:
+        return denied
+    if not request.is_json:
+        return jsonify({"error": "Content-Type harus application/json."}), 415
+    payload = request.get_json(silent=True)
     if payload is None:
         raise BadRequest("Body bukan JSON yang valid. Kirim JSON dengan Content-Type: application/json.")
     d = validate_payload(payload)
+    if not data_burst_ok(d["node_id"]):
+        return too_many(60)
     cfg = load_config()
     received = now_utc()
     db = get_db()
@@ -741,9 +923,10 @@ def api_events():
 def api_config():
     if request.method == "GET":
         return jsonify(load_config())
-    body = request.get_json(silent=True, force=True)
-    if not isinstance(body, dict):
-        raise BadRequest("Body harus berupa objek JSON.")
+    limited = limit_user("config", 20, 60)
+    if limited:
+        return limited
+    body = json_body()
     with _lock:
         cfg = load_config()
         for k in DEFAULT_CONFIG:
@@ -762,10 +945,11 @@ def api_config():
 @app.route("/api/search", methods=["POST"])
 def api_search():
     """G4: mode cari dari dashboard. {"node_id", "seconds"}; seconds 0 = hentikan."""
-    body = request.get_json(silent=True, force=True)
-    if not isinstance(body, dict):
-        raise BadRequest("Body harus berupa objek JSON.")
-    node_id = need(body, "node_id", "str").strip()
+    limited = limit_user("search", 10, 60)
+    if limited:
+        return limited
+    body = json_body()
+    node_id = valid_node(need(body, "node_id", "str"))
     seconds = body.get("seconds", CARI_DETIK)
     if not is_num(seconds) or not 0 <= seconds <= 600:
         raise BadRequest("'seconds' harus angka di antara 0 dan 600.")
@@ -790,6 +974,9 @@ def api_telegram():
 
 @app.route("/api/telegram/test", methods=["POST"])
 def api_telegram_test():
+    limited = limit_user("tgtest", 3, 60)
+    if limited:
+        return limited
     ok, err = telegram.send(f"✅ <b>Notifikasi uji KALORA</b>\n"
                             f"Bot terhubung. Dikirim oleh {telegram.esc(session.get('user', '-'))} · {telegram.waktu()}")
     if not ok:
@@ -799,10 +986,11 @@ def api_telegram_test():
 
 @app.route("/api/command", methods=["POST"])
 def api_command():
-    body = request.get_json(silent=True, force=True)
-    if not isinstance(body, dict):
-        raise BadRequest("Body harus berupa objek JSON.")
-    node_id = need(body, "node_id", "str").strip()
+    limited = limit_user("command", 30, 60)
+    if limited:
+        return limited
+    body = json_body()
+    node_id = valid_node(need(body, "node_id", "str"))
     buzzer = need(body, "buzzer", "int")
     seconds = need(body, "seconds", "num")
     if int(buzzer) not in (0, 1, 2):

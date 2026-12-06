@@ -56,6 +56,18 @@ python app.py
 
 Server berjalan di `0.0.0.0:5000`. Buka `http://localhost:5000`. Berkas `kalora.db` dibuat otomatis.
 
+### Keamanan API
+
+| Variabel env | Fungsi |
+|---|---|
+| `DEVICE_API_KEY` | Kunci yang harus dikirim ESP32 lewat header `X-API-Key` pada `POST /api/data`. Boleh beberapa kunci dipisah koma (untuk rotasi). **Wajib di Vercel**; bila kosong di sana, `/api/data` menjawab 503. Di lokal, bila kosong, kiriman tanpa kunci tetap diterima (mode demo). |
+| `ALLOWED_NODES` | Opsional, daftar `node_id` yang boleh mengirim, dipisah koma. |
+| `SECRET_KEY` | Disarankan diisi sendiri untuk menandatangani cookie sesi. |
+
+Isi `API_KEY` di firmware dengan nilai yang sama seperti `DEVICE_API_KEY`. Simulator membaca kunci dari env `KALORA_API_KEY`.
+
+Perlindungan lain: body maksimal 16 KB; `node_id` hanya huruf, angka, `-`, `_` (maks 32 karakter); `neighbors` maks 16 elemen; semua angka divalidasi rentangnya dan harus terhingga; login dikunci 10 menit setelah 5 kali gagal per IP; kunci API salah dibatasi 10 kali per menit per IP; `/api/search`, `/api/command`, `/api/config`, dan `/api/telegram/test` dibatasi per pengguna; POST dari dashboard wajib berheader `X-Requested-With: kalora` (anti-CSRF) dan berformat JSON; respons membawa header keamanan (CSP, nosniff, anti-frame). Hitungan rate limit disimpan di tabel `rate_limit` pada database, sehingga berlaku lintas instance serverless.
+
 Jika muncul pesan "Gagal membuka port 5000" (port ini dicadangkan sistem pada sebagian PC Windows), gunakan port lain, misalnya `python app.py --port 5050`, lalu sesuaikan URL pada firmware ESP32 dan opsi `--url` pada simulator.
 
 ## Mencoba Tanpa ESP32

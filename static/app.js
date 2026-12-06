@@ -282,7 +282,7 @@
     if (!b) return;
     var node = b.dataset.node, stop = b.dataset.on === "1";
     cariBusy[node] = true; delete cariMsg[node]; renderNodes();
-    fetch("/api/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: node, seconds: stop ? 0 : 60 }) })
+    fetch("/api/search", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "kalora" }, body: JSON.stringify({ node_id: node, seconds: stop ? 0 : 60 }) })
       .then(authCheck).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
       .then(function (j) {
         delete cariBusy[node];
@@ -302,7 +302,7 @@
     var node = b.closest(".buzz-row").dataset.node, lv = +b.dataset.lv;
     var st = b.closest(".buzz-row").querySelector("[data-state]");
     st.textContent = "Mengirim perintah…";
-    fetch("/api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ node_id: node, buzzer: lv, seconds: 10 }) })
+    fetch("/api/command", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "kalora" }, body: JSON.stringify({ node_id: node, buzzer: lv, seconds: 10 }) })
       .then(authCheck).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
       .then(function () { st.textContent = "Perintah dikirim: " + BUZ[lv] + ". Menunggu kiriman ESP32 berikutnya (maks. ±10 detik)."; poll(); })
       .catch(function (err) { st.textContent = "Gagal: " + err.message; });
@@ -320,7 +320,7 @@
     e.preventDefault();
     var msg = $("cfg-msg"), w = parseFloat($("cfg-wifi").value), b = parseFloat($("cfg-ble").value);
     if (isNaN(w) || isNaN(b)) { msg.className = "msg err"; msg.textContent = "Isi kedua ambang dengan angka."; return; }
-    fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ambang_wifi_luar: w, ambang_ble_jauh: b }) })
+    fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "kalora" }, body: JSON.stringify({ ambang_wifi_luar: w, ambang_ble_jauh: b }) })
       .then(authCheck).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
       .then(function (c) { thresholds = c; renderMap(); msg.className = "msg ok"; msg.textContent = "Tersimpan. Berlaku di kiriman berikutnya."; })
       .catch(function (err) { msg.className = "msg err"; msg.textContent = "Gagal menyimpan: " + err.message; });
@@ -375,7 +375,7 @@
   $("tg-test").addEventListener("click", function () {
     var b = this, msg = $("tg-msg");
     b.disabled = true; msg.className = "msg"; msg.textContent = "Mengirim…";
-    fetch("/api/telegram/test", { method: "POST" })
+    fetch("/api/telegram/test", { method: "POST", headers: { "X-Requested-With": "kalora" } })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
       .then(function () { msg.className = "msg ok"; msg.textContent = "Terkirim. Cek chat Telegram-mu."; })
       .catch(function (err) { msg.className = "msg err"; msg.textContent = err.message; })
