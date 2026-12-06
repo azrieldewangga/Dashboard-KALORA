@@ -61,7 +61,6 @@ Server berjalan di `0.0.0.0:5000`. Buka `http://localhost:5000`. Berkas `kalora.
 | Variabel env | Fungsi |
 |---|---|
 | `DEVICE_API_KEY` | Kunci yang harus dikirim ESP32 lewat header `X-API-Key` pada `POST /api/data`. Boleh beberapa kunci dipisah koma (untuk rotasi). **Wajib di Vercel**; bila kosong di sana, `/api/data` menjawab 503. Di lokal, bila kosong, kiriman tanpa kunci tetap diterima (mode demo). |
-| `ALLOWED_NODES` | Opsional, daftar `node_id` yang boleh mengirim, dipisah koma. |
 | `SECRET_KEY` | Disarankan diisi sendiri untuk menandatangani cookie sesi. |
 
 Isi `API_KEY` di firmware dengan nilai yang sama seperti `DEVICE_API_KEY`. Simulator membaca kunci dari env `KALORA_API_KEY`.
