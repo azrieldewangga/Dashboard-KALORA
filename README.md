@@ -128,3 +128,5 @@ Server mengirim pesan Telegram saat kalung **keluar zona**, **terpisah dari kawa
 | `TELEGRAM_CHAT_ID` | ID chat penerima (lihat `https://api.telegram.org/bot<TOKEN>/getUpdates` setelah mengirim pesan ke bot) |
 
 Tombol "Kirim notifikasi uji" di panel Pengaturan dipakai untuk mengecek token dan chat ID.
+
+...(*￣０￣)ノ
