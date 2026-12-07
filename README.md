@@ -80,7 +80,7 @@ python simulator.py keluar_zona   # RSSI Wi-Fi turun bertahap ke -80 dBm (sekita
 python simulator.py bergerak      # label dan koordinat berubah
 ```
 
-Opsi yang tersedia: `--url http://IP:PORT`, `--interval 2`, dan `--count N`. Simulator mengirim data KALORA-01 dan KALORA-03 setiap 2 detik. KALORA-02 hanya muncul sebagai tetangga BLE dan tidak mengirim data.
+Opsi yang tersedia: `--url http://IP:PORT`, `--interval 2`, dan `--count N`. Simulator mengirim data KALORA-01 dan KALORA-SIM setiap 2 detik. KALORA-SIM disembunyikan dari dashboard; KALORA-03 dicadangkan untuk ESP32 asli. KALORA-02 hanya muncul sebagai tetangga BLE dan tidak mengirim data.
 
 ## Menghubungkan ESP32
 

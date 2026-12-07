@@ -356,3 +356,14 @@ input::placeholder { color: #6b7771; }
 .tg .btn .ico { width: 18px; height: 18px; }
 .tg .msg:empty { min-height: 0; margin-top: -10px; }
 .settings form .msg:empty { min-height: 0; margin-top: -14px; }
+
+/* nama kalung (pengaturan) */
+.name-list { display: grid; gap: 10px; }
+.name-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
+.name-row label { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; font-size: .8rem; font-weight: 700; }
+.name-row label small { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.name-row input { min-width: 0; }
+.name-row .msg { grid-column: 1 / -1; font-size: .8rem; }
+.name-row .msg:empty { display: none; }
+.node-head .node-id { display: block; font-size: .75rem; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+.badge-new { margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: .7rem; font-weight: 700; background: var(--action); color: #fff; vertical-align: middle; }

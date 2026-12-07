@@ -27,6 +27,9 @@
     if (s < 3600) return Math.floor(s / 60) + " menit " + Math.round(s % 60) + " detik lalu";
     return Math.floor(s / 3600) + " jam lalu";
   }
+  // nama tampilan kalung: "Sapi Belang" bila diberi nama, selain itu ID-nya
+  function nm(n) { return n.name || n.node_id; }
+  function nmFull(n) { return n.name ? n.name + " (" + n.node_id + ")" : n.node_id; }
   function num(v, d) { return v == null ? "-" : Number(v).toFixed(d == null ? 0 : d); }
   // Sesi login habis -> kembali ke halaman login.
   function authCheck(r) {
@@ -70,12 +73,12 @@
   var lastNodeKey = "";
   function renderFilterOptions() {
     // dropdown node: isi ulang hanya bila daftar node berubah, pilihan dipertahankan
-    var key = nodes.map(function (n) { return n.node_id; }).join("|");
+    var key = nodes.map(function (n) { return n.node_id + "=" + (n.name || ""); }).join("|");
     if (key !== lastNodeKey) {
       lastNodeKey = key;
       var sel = $("filter-node");
       sel.innerHTML = '<option value="">Semua node</option>' + nodes.map(function (n) {
-        return '<option value="' + esc(n.node_id) + '">' + esc(n.node_id) + "</option>";
+        return '<option value="' + esc(n.node_id) + '">' + esc(nmFull(n)) + "</option>";
       }).join("");
       if (filter.node && !nodes.some(function (n) { return n.node_id === filter.node; })) {
         sel.innerHTML += '<option value="' + esc(filter.node) + '">' + esc(filter.node) + " (tidak aktif)</option>";
@@ -139,7 +142,7 @@
           (n.override.applied ? "sudah diterapkan" : "menunggu kiriman ESP32 berikutnya") + "</p>";
       }
       return '<article class="node" data-status="' + esc(n.status) + '">' +
-        '<div class="node-head"><h3>' + esc(n.node_id) + '</h3><span class="chip">' + icon(n.status) + st.label + "</span></div>" +
+        '<div class="node-head"><h3>' + esc(nm(n)) + (n.name ? '<span class="node-id">' + esc(n.node_id) + "</span>" : "") + '</h3><span class="chip">' + icon(n.status) + st.label + "</span></div>" +
         '<div class="node-body">' +
         '<p class="reason">' + esc(reason) + "</p>" +
         '<p class="kond"><span class="sub">Kondisi</span> ' + kondisiTags(n.kondisi || []) + "</p>" +
@@ -274,10 +277,10 @@
       var html = (alarm ? '<span class="pulse"></span>' : "") +
         '<span class="dot" style="background:' + st.color + '"></span>' +
         '<svg class="cow" viewBox="0 0 100 84" aria-hidden="true"><use href="#cow"/></svg>' +
-        '<span class="lbl">' + esc(n.node_id) + (alarm ? " · buzzer!" : "") + "</span>";
+        '<span class="lbl">' + esc(nm(n)) + (alarm ? " · buzzer!" : "") + "</span>";
       var bleCls = (!best ? "ble none" : (best.rssi < thresholds.ambang_ble_jauh ? "ble far" : "ble")) +
         (off ? " off" : "") + (matchNode(n) ? "" : " dim");
-      var tip = n.node_id +
+      var tip = nmFull(n) +
         "\nPosisi: " + (src === "gps" ? "GPS fix (" + fmtCoord(pos[0], pos[1]) + ")"
           : src === "last" ? "GPS terakhir (" + fmtCoord(pos[0], pos[1]) + ")"
           : "perkiraan RSSI, arah tidak diketahui") +
@@ -335,11 +338,11 @@
 
   /* -------- pengaturan buzzer -------- */
   function renderBuzz() {
-    var key = nodes.map(function (n) { return n.node_id; }).join("|");
+    var key = nodes.map(function (n) { return n.node_id + "=" + (n.name || ""); }).join("|");
     if (key !== lastBuzzKey) {
       lastBuzzKey = key;
       $("buzz").innerHTML = nodes.length ? nodes.map(function (n) {
-        return '<div class="buzz-row" data-node="' + esc(n.node_id) + '"><strong>' + esc(n.node_id) + "</strong>" +
+        return '<div class="buzz-row" data-node="' + esc(n.node_id) + '"><strong title="' + esc(nmFull(n)) + '">' + esc(nm(n)) + "</strong>" +
           '<div class="buzz-btns">' + [0, 1, 2].map(function (lv) {
             return '<button type="button" class="btn" data-lv="' + lv + '">' + lv + " · " + BUZ[lv] + "</button>";
           }).join("") + '</div><p class="buzz-state" data-state></p></div>';
@@ -453,8 +456,52 @@
       setConn(true);
       nodes = r[0].nodes;
       renderFilterOptions(); renderNodes(); renderMap(); renderBuzz(); renderEvents(r[1]);
+      var nk = nodes.map(function (n) { return n.node_id; }).join("|");
+      if (nk !== lastNamesKey) loadNames();   // ada kalung baru terdaftar -> perbarui daftar nama
     }).catch(function () { setConn(false); });
   }
+
+  /* -------- nama kalung -------- */
+  var lastNamesKey = "", nameMax = 40;
+  function loadNames() {
+    getJSON("/api/nodes").then(function (res) {
+      var box = $("names");
+      // jangan ganggu pengguna yang sedang mengetik
+      if (box.contains(document.activeElement)) return;
+      lastNamesKey = nodes.map(function (n) { return n.node_id; }).join("|");
+      nameMax = res.name_max || 40;
+      if (!res.nodes.length) { box.innerHTML = '<p class="empty">Belum ada kalung.</p>'; return; }
+      box.innerHTML = res.nodes.map(function (n) {
+        var id = "nm-" + n.node_id;
+        return '<form class="name-row" data-node="' + esc(n.node_id) + '" novalidate>' +
+          '<label for="' + esc(id) + '"><span>' + esc(n.node_id) +
+          (n.mac && !n.name ? '<span class="badge-new">baru</span>' : "") + "</span>" +
+          (n.mac ? "<small>MAC " + esc(n.mac) + "</small>" : "") + "</label>" +
+          '<input type="text" id="' + esc(id) + '" maxlength="' + nameMax + '" autocomplete="off" placeholder="Contoh: Sapi Belang" value="' + esc(n.name || "") + '">' +
+          '<button type="submit" class="btn">Simpan</button>' +
+          '<p class="msg" role="status"></p></form>';
+      }).join("");
+    }).catch(function () {});
+  }
+  $("names").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var f = e.target, node = f.dataset.node, inp = f.querySelector("input"), msg = f.querySelector(".msg"), btn = f.querySelector("button");
+    var name = inp.value.replace(/\s+/g, " ").trim();
+    if (name.length > nameMax) { msg.className = "msg err"; msg.textContent = "Maksimal " + nameMax + " karakter."; return; }
+    btn.disabled = true; msg.className = "msg"; msg.textContent = "Menyimpan…";
+    fetch("/api/nodes/name", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "kalora" },
+      body: JSON.stringify({ node_id: node, name: name }) })
+      .then(authCheck).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
+      .then(function (j) {
+        inp.value = j.name || "";
+        msg.className = "msg ok"; msg.textContent = j.name ? "Tersimpan." : "Nama dihapus.";
+        var badge = f.querySelector(".badge-new");
+        if (badge && j.name) badge.remove();
+        inp.blur(); poll();
+      })
+      .catch(function (err) { msg.className = "msg err"; msg.textContent = "Gagal: " + err.message; })
+      .then(function () { btn.disabled = false; });
+  });
 
   /* -------- notifikasi Telegram -------- */
   function loadTelegram() {
@@ -475,6 +522,6 @@
       .then(function () { b.disabled = false; });
   });
 
-  renderMap(); loadConfig(); loadTelegram();
+  renderMap(); loadConfig(); loadTelegram(); loadNames();
   poll(); setInterval(poll, 3000);
 })();

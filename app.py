@@ -54,9 +54,10 @@ FILTERS = set(KONDISI) | {"gabungan"}
 
 # Node yang disembunyikan dari dashboard (kartu, peta, filter, riwayat). Datanya tetap
 # tersimpan di database; hapus dari daftar ini untuk menampilkannya lagi.
-HIDDEN_NODES = ("KALORA-03",)
+# KALORA-SIM = node kedua milik simulator.py, supaya data palsunya tidak bercampur dengan kalung asli.
+HIDDEN_NODES = ("KALORA-SIM",)
 # Kalung yang selalu punya kartu di dashboard, walau belum pernah mengirim data.
-EXPECTED_NODES = ("KALORA-01", "KALORA-02")
+EXPECTED_NODES = ("KALORA-01", "KALORA-02", "KALORA-03")
 _HIDE_SQL = "node_id NOT IN (" + ",".join("?" * len(HIDDEN_NODES)) + ")" if HIDDEN_NODES else "1=1"
 
 # Skenario pemicu (G1, G2, G4)
@@ -78,6 +79,12 @@ ON_VERCEL = bool(os.environ.get("VERCEL"))
 # Daftar node_id yang boleh mengirim (dipisah koma). Kosong = semua node_id yang bentuknya sah.
 ALLOWED_NODES = {n.strip() for n in os.environ.get("ALLOWED_NODES", "").split(",") if n.strip()}
 NODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+# Pendaftaran otomatis: ESP32 baru mengirim MAC-nya ke /api/register, server memberi ID berikutnya.
+AUTO_PREFIX = "KALORA-"
+AUTO_RE = re.compile(r"^KALORA-(\d{1,6})$")
+MAC_RE = re.compile(r"^[0-9A-F]{12}$")
+NAME_MAX = 40
+REGISTER_NEW_PER_HOUR = 20   # batas MAC baru per IP per jam (cegah tabel dibanjiri)
 MAX_NEIGHBORS = 16
 
 # ------------------------------------------------------------------- login
@@ -102,7 +109,7 @@ app.config.update(
 # Endpoint tanpa login: halaman login, file statis, dan kiriman data dari ESP32.
 LOGIN_MAX_FAIL = 5     # gagal login per IP ...
 LOGIN_WINDOW = 600     # ... dalam 10 menit, lalu dikunci sementara
-PUBLIC_ENDPOINTS = {"login", "static", "api_data"}
+PUBLIC_ENDPOINTS = {"login", "static", "api_data", "api_register"}
 
 _lock = threading.Lock()
 _config_cache = {"mtime": None, "data": {**DEFAULT_CONFIG, **DEFAULT_AP}}
@@ -294,6 +301,12 @@ def init_db():
             k TEXT PRIMARY KEY,
             v TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS nodes (
+            node_id TEXT PRIMARY KEY,
+            mac TEXT UNIQUE,
+            name TEXT,
+            created_at TEXT NOT NULL
+        );
         """
     )
     # migrasi: kolom kondisi (format ",a,b," agar mudah dicari dengan LIKE)
@@ -349,7 +362,7 @@ def validate_payload(p):
         raise BadRequest("Body harus berupa objek JSON.")
     out = {}
     out["node_id"] = valid_node(need(p, "node_id", "str"))
-    if ALLOWED_NODES and out["node_id"] not in ALLOWED_NODES:
+    if ALLOWED_NODES and out["node_id"] not in ALLOWED_NODES and not is_registered(out["node_id"]):
         raise BadRequest("node_id tidak terdaftar.")
     out["seq"] = in_range(int(need(p, "seq", "int")), 0, 2**31 - 1, "seq")
     out["uptime_s"] = in_range(int(need(p, "uptime_s", "int")), 0, 2**31 - 1, "uptime_s")
@@ -771,13 +784,146 @@ def api_data():
         old_set = set(unpack_kondisi(old_k)) if old_k is not None else set()
         mulai = [k for k in kondisi if k not in old_set]
     # Notifikasi Telegram saat kondisi baru dimulai (di luar lock; gagal kirim tidak memengaruhi balasan)
-    for k in mulai:
-        telegram.send(notif_kondisi(k, d, cfg, buzzer, received))
+    if mulai:
+        label = node_label(db, d["node_id"])
+        for k in mulai:
+            telegram.send(notif_kondisi(k, d, cfg, buzzer, received, label))
     return jsonify({"buzzer": buzzer, "gnss": gnss, "status": status, "reason": reason})
 
 
-def notif_kondisi(k, d, cfg, buzzer, when):
-    node = telegram.esc(d["node_id"])
+# ------------------------------------------------- pendaftaran & nama node
+def norm_mac(v):
+    """'aa:bb:cc:dd:ee:ff' / 'AA-BB-..' / 'aabbcc..' -> 'AA:BB:CC:DD:EE:FF'."""
+    if not isinstance(v, str):
+        raise BadRequest("Field 'mac' harus berupa teks.")
+    h = re.sub(r"[:\-\s]", "", v).upper()
+    if not MAC_RE.match(h) or h in ("000000000000", "FFFFFFFFFFFF"):
+        raise BadRequest("Field 'mac' harus alamat MAC 6 byte, contoh AA:BB:CC:DD:EE:FF.")
+    return ":".join(h[i:i + 2] for i in range(0, 12, 2))
+
+
+def is_registered(node_id):
+    return get_db().execute("SELECT 1 FROM nodes WHERE node_id=?", (node_id,)).fetchone() is not None
+
+
+def node_names(db):
+    """node_id -> nama tampilan (hanya yang diberi nama)."""
+    return {r["node_id"]: r["name"] for r in db.execute("SELECT node_id, name FROM nodes WHERE name IS NOT NULL")}
+
+
+def node_label(db, node_id):
+    """Teks untuk notifikasi: 'Nama (KALORA-04)' atau 'KALORA-04'."""
+    r = db.execute("SELECT name FROM nodes WHERE node_id=?", (node_id,)).fetchone()
+    return f"{r['name']} ({node_id})" if r and r["name"] else node_id
+
+
+def next_node_id(db):
+    """KALORA-xx berikutnya: satu di atas nomor terbesar yang pernah dipakai (terdaftar, ada data,
+    diharapkan, atau disembunyikan), supaya ID lama tidak pernah dipakai ulang."""
+    used = {r[0] for r in db.execute("SELECT node_id FROM nodes")}
+    used |= {r[0] for r in db.execute("SELECT DISTINCT node_id FROM readings")}
+    used |= set(EXPECTED_NODES) | set(HIDDEN_NODES)
+    nums = [int(m.group(1)) for m in (AUTO_RE.match(n) for n in used) if m]
+    return f"{AUTO_PREFIX}{max(nums, default=0) + 1:02d}"
+
+
+@app.route("/api/register", methods=["POST"])
+def api_register():
+    """ESP32 mengirim {"mac": "...", "node_id": "KALORA-01" (opsional, usulan)} saat boot.
+    MAC yang sudah dikenal mendapat ID yang sama; MAC baru mendapat usulan (bila belum dipakai
+    MAC lain) atau nomor KALORA-xx berikutnya."""
+    denied = check_device_key()
+    if denied:
+        return denied
+    if not request.is_json:
+        return jsonify({"error": "Content-Type harus application/json."}), 415
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise BadRequest("Body harus berupa objek JSON.")
+    mac = norm_mac(need(body, "mac", "str"))
+    want = body.get("node_id")
+    want = valid_node(want) if isinstance(want, str) and want.strip() else None
+    db = get_db()
+    with _lock:
+        r = db.execute("SELECT node_id, name FROM nodes WHERE mac=?", (mac,)).fetchone()
+        if r:
+            return jsonify({"node_id": r["node_id"], "name": r["name"], "new": False})
+        ip_key = f"register:{client_ip()}"
+        if rate_count(ip_key) >= REGISTER_NEW_PER_HOUR:
+            return too_many(3600)
+        rate_hit(ip_key, 3600)
+        if want:
+            owner = db.execute("SELECT mac FROM nodes WHERE node_id=?", (want,)).fetchone()
+            if owner is None:
+                # usulan belum terikat MAC: ikat (baris tanpa MAC dari nama dashboard ikut diklaim)
+                db.execute("INSERT INTO nodes (node_id, mac, created_at) VALUES (?,?,?) "
+                           "ON CONFLICT(node_id) DO UPDATE SET mac=excluded.mac", (want, mac, iso(now_utc())))
+                db.commit()
+                return jsonify({"node_id": want, "name": None, "new": True})
+            if owner["mac"] is None:
+                db.execute("UPDATE nodes SET mac=? WHERE node_id=?", (mac, want))
+                db.commit()
+                name = db.execute("SELECT name FROM nodes WHERE node_id=?", (want,)).fetchone()["name"]
+                return jsonify({"node_id": want, "name": name, "new": True})
+            # usulan sudah dipakai ESP32 lain -> beri nomor baru
+        node_id = next_node_id(db)
+        db.execute("INSERT INTO nodes (node_id, mac, created_at) VALUES (?,?,?)", (node_id, mac, iso(now_utc())))
+        db.commit()
+    telegram.send(f"🆕 <b>Kalung baru terdaftar: {telegram.esc(node_id)}</b>\n"
+                  f"MAC {telegram.esc(mac)} · {telegram.waktu()}\n"
+                  f"Beri nama di dashboard: {telegram.esc(request.url_root)}")
+    return jsonify({"node_id": node_id, "name": None, "new": True})
+
+
+@app.route("/api/nodes")
+def api_nodes():
+    """Daftar kalung untuk pengaturan nama: terdaftar + pernah kirim data + diharapkan."""
+    db = get_db()
+    reg = {r["node_id"]: r for r in db.execute("SELECT node_id, mac, name, created_at FROM nodes")}
+    ids = set(reg) | {r[0] for r in db.execute("SELECT DISTINCT node_id FROM readings")} | set(EXPECTED_NODES)
+    ids -= set(HIDDEN_NODES)
+    out = [{"node_id": n, "name": reg[n]["name"] if n in reg else None,
+            "mac": reg[n]["mac"] if n in reg else None,
+            "registered_at": reg[n]["created_at"] if n in reg and reg[n]["mac"] else None} for n in sorted(ids)]
+    return jsonify({"nodes": out, "name_max": NAME_MAX})
+
+
+@app.route("/api/nodes/name", methods=["POST"])
+def api_node_name():
+    """{"node_id", "name"}; name kosong = hapus nama."""
+    limited = limit_user("nodename", 30, 60)
+    if limited:
+        return limited
+    body = json_body()
+    node_id = valid_node(need(body, "node_id", "str"))
+    name = body.get("name")
+    if name is not None and not isinstance(name, str):
+        raise BadRequest("'name' harus berupa teks.")
+    name = " ".join((name or "").split())   # rapikan spasi, buang karakter kontrol baris
+    if len(name) > NAME_MAX:
+        raise BadRequest(f"Nama maksimal {NAME_MAX} karakter.")
+    if any(ord(c) < 32 for c in name):
+        raise BadRequest("Nama mengandung karakter yang tidak diizinkan.")
+    db = get_db()
+    with _lock:
+        known = is_registered(node_id) or node_id in EXPECTED_NODES or \
+            db.execute("SELECT 1 FROM readings WHERE node_id=? LIMIT 1", (node_id,)).fetchone() is not None
+        if not known or node_id in HIDDEN_NODES:
+            raise BadRequest("node_id tidak dikenal.")
+        if name:
+            dup = db.execute("SELECT node_id FROM nodes WHERE name=? COLLATE NOCASE AND node_id<>?",
+                             (name, node_id)).fetchone()
+            if dup:
+                raise BadRequest(f"Nama '{name}' sudah dipakai {dup['node_id']}.")
+        db.execute("INSERT INTO nodes (node_id, name, created_at) VALUES (?,?,?) "
+                   "ON CONFLICT(node_id) DO UPDATE SET name=excluded.name",
+                   (node_id, name or None, iso(now_utc())))
+        db.commit()
+    return jsonify({"ok": True, "node_id": node_id, "name": name or None})
+
+
+def notif_kondisi(k, d, cfg, buzzer, when, label=None):
+    node = telegram.esc(label or d["node_id"])
     link = telegram.esc(request.url_root)
     if k == "keluar_zona":
         return (f"🚨 <b>{node} keluar zona</b>\n"
@@ -838,7 +984,13 @@ def api_latest():
     now = now_utc()
     nodes = [row_to_node(r, now) for r in rows]
     seen = {n["node_id"] for n in nodes}
-    nodes += [placeholder_node(nid) for nid in EXPECTED_NODES if nid not in seen]
+    registered = [r[0] for r in db.execute("SELECT node_id FROM nodes WHERE mac IS NOT NULL")]
+    for nid in dict.fromkeys([*EXPECTED_NODES, *registered]):   # urutan tetap, tanpa duplikat
+        if nid not in seen and nid not in HIDDEN_NODES:
+            nodes.append(placeholder_node(nid))
+    names = node_names(db)
+    for n in nodes:
+        n["name"] = names.get(n["node_id"])
     nodes.sort(key=lambda n: n["node_id"])
     return jsonify({"server_time": iso(now), "offline_after_s": OFFLINE_AFTER_S, "nodes": nodes})
 
@@ -972,7 +1124,7 @@ def api_search():
             _search.pop(node_id, None)
             return jsonify({"ok": True, "node_id": node_id, "search": None})
         _search[node_id] = {"until": time.time() + seconds, "seconds": seconds, "applied": False}
-    tg_ok, tg_err = telegram.send(f"🔎 <b>Mode cari diaktifkan untuk {telegram.esc(node_id)}</b>\n"
+    tg_ok, tg_err = telegram.send(f"🔎 <b>Mode cari diaktifkan untuk {telegram.esc(node_label(get_db(), node_id))}</b>\n"
                   f"Oleh {telegram.esc(session.get('user', '-'))} · {fmt(seconds)} detik · {telegram.waktu()}\n"
                   f"Buzzer bip cepat dan GNSS menyala pada kiriman ESP32 berikutnya.\n"
                   f"Dashboard: {telegram.esc(request.url_root)}")

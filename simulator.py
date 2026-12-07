@@ -1,4 +1,5 @@
-"""Simulator KALORA: mengirim data palsu ke /api/data setiap 2 detik untuk KALORA-01 dan KALORA-03.
+"""Simulator KALORA: mengirim data palsu ke /api/data setiap 2 detik untuk KALORA-01 dan KALORA-SIM
+(KALORA-SIM disembunyikan dari dashboard; KALORA-03 dicadangkan untuk ESP32 asli).
 
 Contoh:
   python simulator.py normal
@@ -38,7 +39,7 @@ def build(node, i, t0, scenario):
     wifi = -55 - 4 * k + random.randint(-3, 3)
     neighbors = [{"id": "KALORA-02", "rssi": -60 - 3 * k + random.randint(-3, 3), "age_s": random.randint(0, 4)}]
     if node == "KALORA-01":
-        neighbors.append({"id": "KALORA-03", "rssi": -66 + random.randint(-4, 4), "age_s": random.randint(0, 5)})
+        neighbors.append({"id": "KALORA-SIM", "rssi": -66 + random.randint(-4, 4), "age_s": random.randint(0, 5)})
 
     if scenario == "normal":
         label = random.choices(LABELS, [5, 4, 1])[0]
@@ -55,7 +56,7 @@ def build(node, i, t0, scenario):
         lon += 0.0008 * math.cos(a)
         wifi = -58 - 8 * abs(math.sin(a / 2)) + random.randint(-2, 2)
     wifi = round(wifi)
-    if label == "diam" and node == "KALORA-03" and random.random() < 0.05:
+    if label == "diam" and node == "KALORA-SIM" and random.random() < 0.05:
         label = "belum_ada"
     return {
         "node_id": node,
@@ -92,7 +93,7 @@ def main():
     ap.add_argument("--count", type=int, default=0, help="jumlah putaran, 0 = tanpa batas")
     a = ap.parse_args()
 
-    nodes = ["KALORA-01", "KALORA-03"]
+    nodes = ["KALORA-01", "KALORA-SIM"]
     t0 = time.time()
     print(f"Simulator '{a.scenario}' -> {a.url}/api/data  (Ctrl+C untuk berhenti)")
     i = 0
