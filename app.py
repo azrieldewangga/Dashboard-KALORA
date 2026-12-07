@@ -44,6 +44,9 @@ OFFLINE_AFTER_S = 30
 LABELS = {"diam", "merumput", "berjalan", "belum_ada"}
 GPS_MODES = {"fix", "terakhir", "simulasi"}
 DEFAULT_CONFIG = {"ambang_wifi_luar": -70, "ambang_ble_jauh": -85}
+# Lokasi access point Wi-Fi (pusat pagar di peta). Hanya tampilan: status tetap dari RSSI.
+# Bawaan: kampus PENS Sukolilo.
+DEFAULT_AP = {"ap_lat": -7.27585, "ap_lon": 112.79378}
 # Kondisi yang bisa dicari lewat filter. "gabungan" = kedua kondisi sekaligus.
 KONDISI = ("terpisah_kawanan", "keluar_zona")
 KONDISI_LABEL = {"terpisah_kawanan": "terpisah kawanan", "keluar_zona": "keluar zona"}
@@ -102,7 +105,7 @@ LOGIN_WINDOW = 600     # ... dalam 10 menit, lalu dikunci sementara
 PUBLIC_ENDPOINTS = {"login", "static", "api_data"}
 
 _lock = threading.Lock()
-_config_cache = {"mtime": None, "data": dict(DEFAULT_CONFIG)}
+_config_cache = {"mtime": None, "data": {**DEFAULT_CONFIG, **DEFAULT_AP}}
 _last_status = {}   # node_id -> (status, kondisi) terakhir (cache; diisi dari DB bila kosong)
 _track = {}         # node_id -> state debounce G1/G2 (lihat evaluate())
 
@@ -173,11 +176,21 @@ def parse_iso(s):
 
 
 # ------------------------------------------------------------------- config
+def default_config():
+    return {**DEFAULT_CONFIG, **DEFAULT_AP}
+
+
+def valid_ap(lat, lon):
+    return is_num(lat) and is_num(lon) and -90 <= lat <= 90 and -180 <= lon <= 180
+
+
 def _sanitize_config(raw):
-    data = dict(DEFAULT_CONFIG)
+    data = default_config()
     for k in DEFAULT_CONFIG:
-        if isinstance(raw.get(k), (int, float)) and not isinstance(raw.get(k), bool):
+        if is_num(raw.get(k)):
             data[k] = raw[k]
+    if valid_ap(raw.get("ap_lat"), raw.get("ap_lon")):
+        data["ap_lat"], data["ap_lon"] = raw["ap_lat"], raw["ap_lon"]
     return data
 
 
@@ -186,22 +199,18 @@ def load_config():
     if USE_TURSO:
         try:
             raw = _kv().get("config")
-            return _sanitize_config(json.loads(raw)) if raw else dict(DEFAULT_CONFIG)
+            return _sanitize_config(json.loads(raw)) if raw else default_config()
         except (turso.TursoError, ValueError):
-            return dict(DEFAULT_CONFIG)
+            return default_config()
     try:
         mtime = os.path.getmtime(CONFIG_PATH)
     except OSError:
-        return dict(DEFAULT_CONFIG)
+        return default_config()
     if _config_cache["mtime"] != mtime:
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 raw = json.load(f)
-            data = dict(DEFAULT_CONFIG)
-            for k in DEFAULT_CONFIG:
-                if isinstance(raw.get(k), (int, float)) and not isinstance(raw.get(k), bool):
-                    data[k] = raw[k]
-            _config_cache.update(mtime=mtime, data=data)
+            _config_cache.update(mtime=mtime, data=_sanitize_config(raw if isinstance(raw, dict) else {}))
         except (OSError, ValueError):
             return dict(_config_cache["data"])
     return dict(_config_cache["data"])
@@ -636,7 +645,7 @@ def security_headers(resp):
     h.setdefault("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
     h.setdefault("Content-Security-Policy",
                  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                 "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+                 "img-src 'self' data: https://tile.openstreetmap.org https://server.arcgisonline.com; connect-src 'self'; frame-ancestors 'none'; "
                  "form-action 'self'; base-uri 'self'")
     if ON_VERCEL:
         h.setdefault("Strict-Transport-Security", "max-age=31536000")
@@ -936,8 +945,13 @@ def api_config():
                 if not -127 <= body[k] <= 0:
                     raise BadRequest(f"'{k}' harus di antara -127 dan 0 dBm.")
                 cfg[k] = body[k]
-        if not any(k in body for k in DEFAULT_CONFIG):
-            raise BadRequest("Tidak ada ambang yang dikirim (ambang_wifi_luar / ambang_ble_jauh).")
+        if "ap_lat" in body or "ap_lon" in body:
+            lat, lon = body.get("ap_lat"), body.get("ap_lon")
+            if not valid_ap(lat, lon):
+                raise BadRequest("Koordinat access point harus berupa 'ap_lat' (-90..90) dan 'ap_lon' (-180..180).")
+            cfg["ap_lat"], cfg["ap_lon"] = lat, lon
+        if not any(k in body for k in (*DEFAULT_CONFIG, *DEFAULT_AP)):
+            raise BadRequest("Tidak ada pengaturan yang dikirim (ambang_wifi_luar / ambang_ble_jauh / ap_lat+ap_lon).")
         save_config(cfg)
     return jsonify(cfg)
 

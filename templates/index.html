@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#12302a">
 <title>KALORA Dashboard</title>
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="app">
@@ -35,8 +36,8 @@
   <div class="work">
     <header class="bar">
       <div class="bar-title">
-        <h1>Pantauan kawanan</h1>
-        <p class="filter-note" id="filter-note">Filter berlaku untuk kartu kalung, peta, dan riwayat. Kedua dropdown bisa dipakai bersamaan.</p>
+        <h1>KALORA:</h1>
+        <p class="bar-sub">KALUNG PELACAK TERNAK HIBRIDA LoRa-GPS BERBASIS TinyML DAN ANALITIK KAWANAN TEPI UNTUK DETEKSI DINI INDIKASI PENCURIAN</p>
       </div>
       <section class="filter" aria-labelledby="h-filter">
         <h2 id="h-filter" class="sr-only">Filter kondisi</h2>
@@ -58,14 +59,20 @@
       <div class="panel map-panel" id="peta">
         <div class="panel-head">
           <h2>Pagar digital</h2>
+          <button type="button" class="btn locate-btn" id="locate-ap" title="Pusatkan peta ke access point dan pagar">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>
+            Lokasi AP
+          </button>
           <ul class="legend">
+            <li><span class="lg ap"></span>Access point Wi-Fi</li>
             <li><span class="lg fence"></span>Pagar dari ambang RSSI Wi-Fi; di luar pagar, buzzer berbunyi</li>
             <li><span class="lg ble"></span>Radius BLE ke tetangga terkuat</li>
             <li><span class="lg ble-none"></span>Tanpa tetangga BLE</li>
+            <li><span class="lg est"></span>Posisi perkiraan RSSI</li>
           </ul>
         </div>
-        <div id="map" role="img" aria-label="Pagar digital Wi-Fi dan radius BLE tiap kalung"></div>
-        <p class="note map-note">Posisi adalah perkiraan, bukan GPS: jarak dihitung dari RSSI dengan model log-distance. RSSI tidak memberi arah, jadi tiap kalung ditempatkan pada arah tetap.</p>
+        <div id="map" aria-label="Peta pagar digital Wi-Fi dan radius BLE tiap kalung"></div>
+        <p class="note map-note">Kalung dengan GPS fix digambar di posisi GPS. Kalung lain ditaruh dari perkiraan RSSI (model log-distance); RSSI tidak memberi arah, jadi arahnya tetap. Status keluar zona tetap ditentukan oleh RSSI, bukan GPS.</p>
       </div>
 
       <div class="side-col">
@@ -103,6 +110,10 @@
       <aside class="panel settings" id="pengaturan" aria-labelledby="h-set">
         <div class="panel-head"><h2 id="h-set">Pengaturan</h2></div>
         <form id="cfg-form" novalidate>
+          <label>Koordinat access point (lat, lon)
+            <input type="text" id="cfg-ap" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="-7.27585, 112.79378">
+            <small>Salin dari Google Maps: klik kanan titik AP, lalu klik koordinatnya. Jadi pusat pagar di peta.</small>
+          </label>
           <label>Ambang Wi-Fi keluar zona (dBm)
             <input type="number" id="cfg-wifi" step="1" min="-127" max="0" inputmode="numeric">
             <small>Keluar zona bila RSSI Wi-Fi lebih kecil dari ini pada 2 kiriman berturut-turut.</small>
@@ -111,7 +122,7 @@
             <input type="number" id="cfg-ble" step="1" min="-127" max="0" inputmode="numeric">
             <small>Terpisah bila tetangga terkuat lebih lemah dari ini, atau tidak ada tetangga, selama ≥ 30 detik.</small>
           </label>
-          <button type="submit" class="btn primary">Simpan ambang</button>
+          <button type="submit" class="btn primary">Simpan pengaturan</button>
           <p class="msg" id="cfg-msg" role="status"></p>
         </form>
 
@@ -133,6 +144,7 @@
   </div>
 </div>
 
+<script src="/static/vendor/leaflet/leaflet.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

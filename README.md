@@ -10,7 +10,7 @@ Dashboard dapat dicoba langsung di **https://kalora.azrl.cc**.
 
 ## Cara Kerja
 
-Titik pusat peta adalah access point Wi-Fi. Radius pagar digital (digital fencing) dihitung dari ambang RSSI Wi-Fi, sedangkan setiap kalung digambar dengan lingkaran radius BLE. Kalung yang RSSI Wi-Fi-nya berada di bawah ambang pada dua kiriman berturut-turut dinyatakan keluar zona. Jarak diperkirakan dengan model log-distance:
+Titik pusat peta adalah access point Wi-Fi. Koordinatnya diisi di Pengaturan dengan menempel hasil salinan dari Google Maps (misalnya `-7.27585, 112.79378`); bawaannya kampus PENS. Koordinat ini hanya untuk tampilan: status keluar zona tetap dihitung dari RSSI. Kalung yang mengirim GPS fix digambar di posisi GPS-nya, sedangkan kalung lain ditaruh pada jarak perkiraan RSSI dari AP dengan arah tetap. Radius pagar digital (digital fencing) dihitung dari ambang RSSI Wi-Fi, sedangkan setiap kalung digambar dengan lingkaran radius BLE. Kalung yang RSSI Wi-Fi-nya berada di bawah ambang pada dua kiriman berturut-turut dinyatakan keluar zona. Jarak diperkirakan dengan model log-distance:
 
     d = 10^((RSSI@1m - RSSI) / (10 n))
 
@@ -18,7 +18,7 @@ Parameter bawaan untuk Wi-Fi adalah RSSI@1m = -40 dBm dan n = 2,5, sedangkan unt
 
 ## Teknologi
 
-Backend memakai Turso. Tampilan memakai HTML dan JavaScript biasa dengan peta berbasis SVG, sehingga dapat dibuka tanpa koneksi internet. Perangkat keras berupa kalung ESP32 yang mengirim data lewat HTTP berformat JSON. Firmware ESP32 berada di luar repo ini.
+Backend memakai Turso. Tampilan memakai HTML dan JavaScript biasa. Peta memakai Leaflet (disimpan di `static/vendor/leaflet`) dengan tile OpenStreetMap dan citra satelit Esri, jadi peta dasarnya memerlukan koneksi internet. Perangkat keras berupa kalung ESP32 yang mengirim data lewat HTTP berformat JSON. Firmware ESP32 berada di luar repo ini.
 
 ## Status Node
 
@@ -111,7 +111,7 @@ Masukkan nilai itu pada panel Pengaturan dan simpan. Ambang berlaku mulai kirima
 | `GET /api/latest` | Data terbaru seluruh node |
 | `GET /api/history?node_id=&minutes=` | Riwayat satu node |
 | `GET /api/events?limit=&offset=&kondisi=&q=` | Riwayat perubahan status. `kondisi` bernilai `terpisah_kawanan`, `keluar_zona`, atau `gabungan`; `q` mencari sebagian `node_id` |
-| `GET` / `POST /api/config` | Membaca dan menyimpan ambang |
+| `GET` / `POST /api/config` | Membaca dan menyimpan ambang serta koordinat AP (`ap_lat`, `ap_lon`) |
 | `POST /api/search` | Mode cari, body `{"node_id", "seconds"}`, bawaan 60 detik, `0` untuk menghentikan |
 | `POST /api/command` | Override buzzer, body `{"node_id", "buzzer", "seconds"}`, `0` untuk membatalkan |
 | `GET /` | Halaman dashboard |

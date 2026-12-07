@@ -97,19 +97,6 @@
   $("filter-kondisi").addEventListener("change", function () { filter.k = this.value; applyFilter(); });
 
   /* -------- kartu node -------- */
-  /* KALORA-02 belum punya sensor gerak & GNSS yang siap: tampilkan nilai bawaan.
-     RSSI Wi-Fi, tetangga BLE, status, kondisi, buzzer, dan perintah GNSS tetap data asli. */
-  var DUMMY = {
-    "KALORA-02": { label: "diam", gps: { mode: "simulasi", lat: null, lon: null, sats: 0, hdop: -1 } }
-  };
-  function withDummy(n) {
-    var d = DUMMY[n.node_id];
-    if (!d) return n;
-    var o = {};
-    for (var k in n) o[k] = n[k];
-    for (var k2 in d) o[k2] = d[k2];
-    return o;
-  }
 
   function renderNodes() {
     var box = $("nodes");
@@ -122,7 +109,7 @@
       box.innerHTML = '<p class="empty">Tidak ada kalung yang cocok dengan filter ini.</p>';
       return;
     }
-    box.innerHTML = shown.map(withDummy).map(function (n) {
+    box.innerHTML = shown.map(function (n) {
       var st = STATUS[n.status] || STATUS.offline;
       var off = n.status === "offline";
       var nb = n.neighbors.length
@@ -173,87 +160,178 @@
     }).join("");
   }
 
-  /* -------- peta digital fencing --------
-     Titik 0 (tidak digambar) = lokasi access point Wi-Fi, pusat pagar digital.
-     Jarak kalung dari titik 0 dan radius BLE diperkirakan dengan model log-distance:
+  /* -------- peta digital fencing (Leaflet) --------
+     Titik pusat = lokasi access point Wi-Fi (diatur di Pengaturan, dari Google Maps).
+     Jarak kalung dari AP dan radius BLE diperkirakan dengan model log-distance:
        d = 10 ^ ((RSSI@1m - RSSI) / (10 * n))   [meter]
      Pagar = jarak untuk ambang Wi-Fi, jadi kalung di luar pagar <=> RSSI Wi-Fi < ambang
-     <=> server memberi status keluar_zona dan buzzer level 2 ke kalung tersebut. */
+     <=> server memberi status keluar_zona dan buzzer level 2 ke kalung tersebut.
+     Kalung dengan GPS fix/terakhir digambar di posisi GPS; sisanya di posisi perkiraan RSSI
+     (arah tetap, karena RSSI tidak memberi arah). Koordinat hanya untuk tampilan. */
   var WIFI_MODEL = { p1m: -40, n: 2.5 };
   var BLE_MODEL = { p1m: -59, n: 2.0 };
-  var thresholds = { ambang_wifi_luar: -70, ambang_ble_jauh: -85 };
+  var thresholds = { ambang_wifi_luar: -70, ambang_ble_jauh: -85, ap_lat: -7.27585, ap_lon: 112.79378 };
   function rssiToM(rssi, m) { return Math.pow(10, (m.p1m - rssi) / (10 * m.n)); }
   function fmtM(d) { return d < 10 ? d.toFixed(1) + " m" : Math.round(d) + " m"; }
+  function fmtCoord(lat, lon) { return (+lat).toFixed(6) + ", " + (+lon).toFixed(6); }
 
-  var VW = 640, VH = 400;
-  /* Kepala sapi untuk penanda kalung (viewBox 100 x 84, titik tengah kepala ~ (50, 48)). */
-  var COW_W = 30, COW_H = COW_W * 84 / 100;
-  var COW_DEFS = '<defs>' +
-    '<clipPath id="cow-clip"><path d="M28 22Q50 14 72 22Q82 26 80 46V66Q80 80 66 80H34Q20 80 20 66V46Q18 26 28 22Z"/></clipPath>' +
-    '<symbol id="cow" viewBox="0 0 100 84">' +
-      '<g stroke="#2b2325" stroke-width="4" stroke-linejoin="round">' +
-        '<ellipse cx="34" cy="15" rx="6" ry="9" transform="rotate(-18 34 15)" fill="#6b6264"/>' +
-        '<ellipse cx="66" cy="15" rx="6" ry="9" transform="rotate(18 66 15)" fill="#6b6264"/>' +
-        '<ellipse cx="15" cy="40" rx="14" ry="8.5" transform="rotate(-22 15 40)" fill="#5d5557"/>' +
-        '<ellipse cx="85" cy="40" rx="14" ry="8.5" transform="rotate(22 85 40)" fill="#5d5557"/>' +
-      '</g>' +
-      '<g clip-path="url(#cow-clip)">' +
-        '<rect x="18" y="14" width="64" height="68" fill="#fff"/>' +
-        '<path d="M18 30Q36 14 52 22Q58 38 42 46Q30 52 18 48Z" fill="#6b6264"/>' +
-        '<ellipse cx="68" cy="30" rx="9" ry="7" fill="#6b6264"/>' +
-        '<ellipse cx="82" cy="54" rx="5" ry="7" fill="#6b6264"/>' +
-        '<path d="M18 61Q50 54 82 61V84H18Z" fill="#f7c6d1"/>' +
-      '</g>' +
-      '<path d="M28 22Q50 14 72 22Q82 26 80 46V66Q80 80 66 80H34Q20 80 20 66V46Q18 26 28 22Z" fill="none" stroke="#2b2325" stroke-width="4.5" stroke-linejoin="round"/>' +
-      '<circle cx="39" cy="54" r="4.6" fill="#2b2325"/><circle cx="61" cy="54" r="4.6" fill="#2b2325"/>' +
-      '<ellipse cx="45.5" cy="69" rx="1.8" ry="1.4" fill="#d58698"/><ellipse cx="54.5" cy="69" rx="1.8" ry="1.4" fill="#d58698"/>' +
-    '</symbol></defs>';
+  var M_PER_DEG = 111320;
+  // geser (lat, lon) sejauh dx meter ke timur dan dy meter ke selatan
+  function shift(lat, lon, dx, dy) {
+    return [lat - dy / M_PER_DEG, lon + dx / (M_PER_DEG * Math.cos(lat * Math.PI / 180))];
+  }
+  function gpsPos(g) {
+    if (!g || (g.mode !== "fix" && g.mode !== "terakhir")) return null;
+    if (g.lat == null || g.lon == null || (g.lat === 0 && g.lon === 0)) return null;
+    return [g.lat, g.lon];
+  }
+
+  /* Kepala sapi untuk penanda kalung (viewBox 100 x 84), disisipkan sekali lalu dipakai lewat <use>. */
+  (function () {
+    var d = document.createElement("div");
+    d.innerHTML = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
+      '<clipPath id="cow-clip"><path d="M28 22Q50 14 72 22Q82 26 80 46V66Q80 80 66 80H34Q20 80 20 66V46Q18 26 28 22Z"/></clipPath>' +
+      '<symbol id="cow" viewBox="0 0 100 84">' +
+        '<g stroke="#2b2325" stroke-width="4" stroke-linejoin="round">' +
+          '<ellipse cx="34" cy="15" rx="6" ry="9" transform="rotate(-18 34 15)" fill="#6b6264"/>' +
+          '<ellipse cx="66" cy="15" rx="6" ry="9" transform="rotate(18 66 15)" fill="#6b6264"/>' +
+          '<ellipse cx="15" cy="40" rx="14" ry="8.5" transform="rotate(-22 15 40)" fill="#5d5557"/>' +
+          '<ellipse cx="85" cy="40" rx="14" ry="8.5" transform="rotate(22 85 40)" fill="#5d5557"/>' +
+        '</g>' +
+        '<g clip-path="url(#cow-clip)">' +
+          '<rect x="18" y="14" width="64" height="68" fill="#fff"/>' +
+          '<path d="M18 30Q36 14 52 22Q58 38 42 46Q30 52 18 48Z" fill="#6b6264"/>' +
+          '<ellipse cx="68" cy="30" rx="9" ry="7" fill="#6b6264"/>' +
+          '<ellipse cx="82" cy="54" rx="5" ry="7" fill="#6b6264"/>' +
+          '<path d="M18 61Q50 54 82 61V84H18Z" fill="#f7c6d1"/>' +
+        '</g>' +
+        '<path d="M28 22Q50 14 72 22Q82 26 80 46V66Q80 80 66 80H34Q20 80 20 66V46Q18 26 28 22Z" fill="none" stroke="#2b2325" stroke-width="4.5" stroke-linejoin="round"/>' +
+        '<circle cx="39" cy="54" r="4.6" fill="#2b2325"/><circle cx="61" cy="54" r="4.6" fill="#2b2325"/>' +
+        '<ellipse cx="45.5" cy="69" rx="1.8" ry="1.4" fill="#d58698"/><ellipse cx="54.5" cy="69" rx="1.8" ry="1.4" fill="#d58698"/>' +
+      '</symbol></defs></svg>';
+    document.body.appendChild(d.firstChild);
+  })();
+  var AP_HTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" class="ap-bg"/>' +
+    '<path d="M6.5 10.2a7.8 7.8 0 0 1 11 0M8.8 12.6a4.5 4.5 0 0 1 6.4 0" class="ap-wave"/><circle cx="12" cy="15.6" r="1.6" class="ap-dot"/></svg>';
+
+  var map = null, fence = null, fenceLbl = null, apMarker = null, layers = {}, lastView = "", emptyEl = null;
+  function initMap() {
+    if (map) return true;
+    if (typeof L === "undefined") { $("map").innerHTML = '<p class="empty map-empty">Peta tidak dapat dimuat.</p>'; return false; }
+    var ap = [thresholds.ap_lat, thresholds.ap_lon];
+    map = L.map("map", { zoomSnap: 0.5 }).setView(ap, 18);
+    var osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, referrerPolicy: "strict-origin-when-cross-origin",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+    });
+    var sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+      maxZoom: 19, attribution: "Citra &copy; Esri, Maxar, Earthstar Geographics"
+    });
+    osm.addTo(map);
+    L.control.layers({ "Jalan": osm, "Satelit": sat }, null, { position: "topright" }).addTo(map);
+    L.control.scale({ imperial: false, position: "bottomleft" }).addTo(map);
+    fence = L.circle(ap, { radius: 1, className: "fence" }).bindTooltip("", { sticky: true }).addTo(map);
+    fenceLbl = L.marker(ap, { interactive: false, keyboard: false,
+      icon: L.divIcon({ className: "fence-lbl", html: "", iconSize: null }) }).addTo(map);
+    apMarker = L.marker(ap, { keyboard: false, zIndexOffset: -500,
+      icon: L.divIcon({ className: "ap-ico", html: AP_HTML, iconSize: [26, 26], iconAnchor: [13, 13] }) }).addTo(map);
+    apMarker.bindTooltip("", { direction: "top", offset: [0, -12] });
+    emptyEl = document.createElement("p");
+    emptyEl.className = "empty map-empty";
+    emptyEl.textContent = "Menunggu data kalung…";
+    $("map").appendChild(emptyEl);
+    return true;
+  }
+
   function renderMap() {
-    var box = $("map");
+    if (!initMap()) return;
+    var ap = [thresholds.ap_lat, thresholds.ap_lon];
     var fenceR = rssiToM(thresholds.ambang_wifi_luar, WIFI_MODEL);
     var bleMax = rssiToM(thresholds.ambang_ble_jauh, BLE_MODEL);
+
+    fence.setLatLng(ap).setRadius(fenceR);
+    fence.setTooltipContent("Pagar digital ≈ " + esc(fmtM(fenceR)) + " dari AP (ambang Wi-Fi " + esc(thresholds.ambang_wifi_luar) + " dBm)");
+    fenceLbl.setLatLng(shift(ap[0], ap[1], 0, -fenceR));
+    fenceLbl.getElement().innerHTML = "<span>Pagar " + esc(fmtM(fenceR)) + "</span>";
+    apMarker.setLatLng(ap).setTooltipContent("Access point Wi-Fi<br>" + esc(fmtCoord(ap[0], ap[1])));
+
     var onMap = nodes.filter(function (n) { return n.wifi_rssi != null; });   // belum pernah kirim = tidak digambar
-    var items = onMap.map(function (n, i) {
+    var seen = {};
+    onMap.forEach(function (n, i) {
+      var off = n.status === "offline";
       var ang = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(onMap.length, 1) + 0.35;
       var dist = rssiToM(n.wifi_rssi, WIFI_MODEL);
       var best = n.neighbors.length ? n.neighbors.reduce(function (a, b) { return b.rssi > a.rssi ? b : a; }) : null;
       var bleR = best ? rssiToM(best.rssi, BLE_MODEL) : bleMax;
-      return { n: n, ang: ang, dist: dist, best: best, bleR: bleR, out: n.wifi_rssi < thresholds.ambang_wifi_luar,
-        alarm: n.buzzer > 0 || !!n.search };
-    });
-    var R = fenceR * 1.25;
-    items.forEach(function (it) { R = Math.max(R, (it.dist + Math.min(it.bleR, fenceR)) * 1.08); });
-    var s = (Math.min(VW, VH) / 2 - 16) / R;   // px per meter
-    var cx = VW / 2, cy = VH / 2;
+      var out = n.wifi_rssi < thresholds.ambang_wifi_luar;
+      var alarm = (n.buzzer > 0 || !!n.search) && !off;
+      var g = gpsPos(n.gps);
+      var pos = g || shift(ap[0], ap[1], Math.cos(ang) * dist, Math.sin(ang) * dist);
+      var src = g ? (n.gps.mode === "fix" ? "gps" : "last") : "est";
+      var st = STATUS[n.status] || STATUS.offline;
 
-    var svg = '<svg viewBox="0 0 ' + VW + " " + VH + '" preserveAspectRatio="xMidYMid meet">' + COW_DEFS;
-    svg += '<circle class="fence" cx="' + cx + '" cy="' + cy + '" r="' + (fenceR * s).toFixed(1) + '"><title>Pagar digital: ' +
-      fmtM(fenceR) + " (ambang Wi-Fi " + thresholds.ambang_wifi_luar + " dBm)</title></circle>";
-    svg += '<text class="fence-lbl" x="' + cx + '" y="' + (cy - fenceR * s - 6).toFixed(1) + '">Pagar ' + fmtM(fenceR) + "</text>";
-    items.forEach(function (it) {
-      var n = it.n, off = n.status === "offline";
-      var x = cx + Math.cos(it.ang) * it.dist * s, y = cy + Math.sin(it.ang) * it.dist * s;
-      var bleCls = !it.best ? "ble none" : (it.best.rssi < thresholds.ambang_ble_jauh ? "ble far" : "ble");
-      var col = (STATUS[n.status] || STATUS.offline).color;
-      var tip = n.node_id + "\nRSSI Wi-Fi " + num(n.wifi_rssi) + " dBm ≈ " + fmtM(it.dist) + " dari pusat" +
-        (it.out ? " (di luar pagar)" : " (di dalam pagar)") +
-        "\nStatus " + (STATUS[n.status] || STATUS.offline).label + ", buzzer " + BUZ[n.buzzer] +
+      var cls = "collar-ico " + src + (off ? " off" : "") + (matchNode(n) ? "" : " dim") + (alarm ? " alarm" : "");
+      var html = (alarm ? '<span class="pulse"></span>' : "") +
+        '<span class="dot" style="background:' + st.color + '"></span>' +
+        '<svg class="cow" viewBox="0 0 100 84" aria-hidden="true"><use href="#cow"/></svg>' +
+        '<span class="lbl">' + esc(n.node_id) + (alarm ? " · buzzer!" : "") + "</span>";
+      var bleCls = (!best ? "ble none" : (best.rssi < thresholds.ambang_ble_jauh ? "ble far" : "ble")) +
+        (off ? " off" : "") + (matchNode(n) ? "" : " dim");
+      var tip = n.node_id +
+        "\nPosisi: " + (src === "gps" ? "GPS fix (" + fmtCoord(pos[0], pos[1]) + ")"
+          : src === "last" ? "GPS terakhir (" + fmtCoord(pos[0], pos[1]) + ")"
+          : "perkiraan RSSI, arah tidak diketahui") +
+        "\nRSSI Wi-Fi " + num(n.wifi_rssi) + " dBm ≈ " + fmtM(dist) + " dari AP" +
+        (out ? " (di luar pagar)" : " (di dalam pagar)") +
+        "\nStatus " + st.label + ", buzzer " + BUZ[n.buzzer] +
         (n.gnss && n.gnss.on ? ", GNSS nyala" : "") + (n.search ? ", mode cari aktif" : "") +
-        "\n" + (it.best ? "Tetangga BLE terkuat " + it.best.id + " " + num(it.best.rssi) + " dBm ≈ " + fmtM(it.bleR) : "Tidak ada tetangga BLE");
-      svg += '<g class="collar' + (off ? " off" : "") + (matchNode(n) ? "" : " dim") + (it.alarm && !off ? " alarm" : "") + '"><title>' + esc(tip) + "</title>";
-      svg += '<circle class="' + bleCls + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + Math.max(it.bleR * s, 4).toFixed(1) + '"/>';
-      if (it.alarm && !off) svg += '<circle class="pulse" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="20"/>';
-      // lingkaran warna status di belakang kepala sapi
-      svg += '<circle class="dot" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="20" fill="' + col + '"/>';
-      svg += '<use class="cow" href="#cow" x="' + (x - COW_W / 2).toFixed(1) + '" y="' + (y - COW_H * 48 / 84).toFixed(1) +
-        '" width="' + COW_W + '" height="' + COW_H.toFixed(1) + '"/>';
-      svg += '<text class="lbl" x="' + (x + 25).toFixed(1) + '" y="' + (y + 4).toFixed(1) + '">' + esc(n.node_id) +
-        (it.alarm && !off ? " · buzzer!" : "") + "</text></g>";
+        "\n" + (best ? "Tetangga BLE terkuat " + best.id + " " + num(best.rssi) + " dBm ≈ " + fmtM(bleR) : "Tidak ada tetangga BLE");
+      var tipHtml = esc(tip).replace(/\n/g, "<br>");
+
+      var ly = layers[n.node_id];
+      if (!ly || ly.html !== html || ly.cls !== cls) {
+        var ico = L.divIcon({ className: cls, html: html, iconSize: [40, 40], iconAnchor: [20, 20] });
+        if (!ly) {
+          ly = layers[n.node_id] = {
+            marker: L.marker(pos, { icon: ico, keyboard: false }).bindTooltip("", { direction: "top", offset: [0, -16] }).addTo(map)
+          };
+        } else {
+          ly.marker.setIcon(ico);
+        }
+        ly.html = html; ly.cls = cls;
+      }
+      seen[n.node_id] = true;
+      ly.marker.setLatLng(pos).setZIndexOffset(alarm ? 1000 : 0).setTooltipContent(tipHtml);
+      if (ly.bleCls !== bleCls) {
+        if (ly.ble) ly.ble.remove();
+        ly.bleCls = bleCls;
+        ly.ble = L.circle(pos, { radius: 1, className: bleCls, interactive: false }).addTo(map);
+      }
+      ly.ble.setLatLng(pos).setRadius(Math.max(bleR, 0.5));
     });
-    svg += "</svg>";
-    if (!onMap.length) svg += '<p class="empty map-empty">Menunggu data kalung…</p>';
-    box.innerHTML = svg;
+    Object.keys(layers).forEach(function (id) {
+      if (seen[id]) return;
+      layers[id].marker.remove();
+      if (layers[id].ble) layers[id].ble.remove();
+      delete layers[id];
+    });
+    emptyEl.hidden = onMap.length > 0;
+
+    // pusatkan ulang hanya bila AP atau pagar berubah, supaya zoom/geser pengguna tidak direset tiap poll
+    var view = ap.join(",") + "|" + fenceR.toFixed(2);
+    if (view !== lastView) {
+      lastView = view;
+      locateAp(false);
+    }
   }
+  // tampilkan AP dan seluruh lingkaran pagar
+  function locateAp(animate) {
+    if (!map) return;
+    var fenceR = rssiToM(thresholds.ambang_wifi_luar, WIFI_MODEL);
+    map.fitBounds(L.latLng(thresholds.ap_lat, thresholds.ap_lon).toBounds(fenceR * 2 * 1.6), { maxZoom: 19, animate: animate });
+    if (animate && apMarker) apMarker.openTooltip();
+  }
+  $("locate-ap").addEventListener("click", function () { locateAp(true); });
 
   /* -------- pengaturan buzzer -------- */
   function renderBuzz() {
@@ -309,10 +387,18 @@
   });
 
   /* -------- config -------- */
+  // "-7.27585, 112.79378" (salinan Google Maps); koma/spasi/titik koma sebagai pemisah
+  function parseCoord(s) {
+    var m = String(s).trim().match(/^\(?\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*\)?$/);
+    if (!m) return null;
+    var lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+    return lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 ? [lat, lon] : null;
+  }
   function loadConfig() {
     getJSON("/api/config").then(function (c) {
       if (document.activeElement !== $("cfg-wifi")) $("cfg-wifi").value = c.ambang_wifi_luar;
       if (document.activeElement !== $("cfg-ble")) $("cfg-ble").value = c.ambang_ble_jauh;
+      if (document.activeElement !== $("cfg-ap")) $("cfg-ap").value = fmtCoord(c.ap_lat, c.ap_lon);
       thresholds = c; renderMap();
     }).catch(function () {});
   }
@@ -320,9 +406,16 @@
     e.preventDefault();
     var msg = $("cfg-msg"), w = parseFloat($("cfg-wifi").value), b = parseFloat($("cfg-ble").value);
     if (isNaN(w) || isNaN(b)) { msg.className = "msg err"; msg.textContent = "Isi kedua ambang dengan angka."; return; }
-    fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "kalora" }, body: JSON.stringify({ ambang_wifi_luar: w, ambang_ble_jauh: b }) })
+    var ap = parseCoord($("cfg-ap").value);
+    if (!ap) { msg.className = "msg err"; msg.textContent = "Koordinat AP tidak valid. Tempel dari Google Maps, contoh: -7.27585, 112.79378"; return; }
+    fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "kalora" },
+      body: JSON.stringify({ ambang_wifi_luar: w, ambang_ble_jauh: b, ap_lat: ap[0], ap_lon: ap[1] }) })
       .then(authCheck).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); })
-      .then(function (c) { thresholds = c; renderMap(); msg.className = "msg ok"; msg.textContent = "Tersimpan. Berlaku di kiriman berikutnya."; })
+      .then(function (c) {
+        thresholds = c; renderMap();
+        $("cfg-ap").value = fmtCoord(c.ap_lat, c.ap_lon);
+        msg.className = "msg ok"; msg.textContent = "Tersimpan. Ambang berlaku di kiriman berikutnya; peta dipusatkan ke AP.";
+      })
       .catch(function (err) { msg.className = "msg err"; msg.textContent = "Gagal menyimpan: " + err.message; });
   });
 

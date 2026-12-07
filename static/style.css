@@ -73,7 +73,8 @@ h3 { font-size: .94rem; font-weight: 650; }
 
 /* bilah atas */
 .bar { display: flex; align-items: center; gap: 16px 24px; flex-wrap: wrap; min-height: var(--bar-h); padding: 14px 0 14px; }
-.bar-title { margin-right: auto; }
+.bar-title { margin-right: auto; flex: 1 1 380px; min-width: 0; }
+.bar-title .bar-sub { max-width: 64ch; margin-top: 2px; font-size: .76rem; font-weight: 600; letter-spacing: .02em; line-height: 1.4; }
 .bar-title p { margin: 0; color: var(--muted); font-size: .8rem; }
 .filter { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
 .field { display: grid; gap: 3px; font-size: .8rem; font-weight: 600; color: var(--muted); }
@@ -99,25 +100,56 @@ h3 { font-size: .94rem; font-weight: 650; }
 .map-panel { display: flex; flex-direction: column; overflow: hidden; }
 #map {
   position: relative; flex: 1; min-height: 360px; margin: 0;
-  background-color: #f7faf8;
-  background-image: radial-gradient(circle, #d3dcd6 1px, transparent 1.2px);
-  background-size: 22px 22px;
+  background-color: #e8ece9; font: inherit;
+  isolation: isolate; z-index: 0;   /* z-index pane Leaflet tidak menutupi rail/header */
 }
-#map svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-#map .fence { fill: rgb(31 138 79 / .06); stroke: var(--rail); stroke-width: 2; stroke-dasharray: 8 6; }
-#map .fence-lbl { font-size: 12px; font-weight: 700; fill: var(--rail); text-anchor: middle; paint-order: stroke; stroke: #f7faf8; stroke-width: 4px; }
-#map .ble { fill: rgb(37 99 235 / .09); stroke: #2f6fd6; stroke-width: 1.5; }
-#map .ble.far { fill: rgb(212 165 18 / .12); stroke: #b38a0b; }
-#map .ble.none { fill: none; stroke: #b38a0b; stroke-dasharray: 3 4; }
-#map .dot { stroke: #fff; stroke-width: 2.5; opacity: .9; filter: drop-shadow(0 1px 2px rgb(17 26 22 / .35)); }
-#map .cow { pointer-events: none; }
-#map .lbl { font-size: 12.5px; font-weight: 700; fill: var(--ink); paint-order: stroke; stroke: #f7faf8; stroke-width: 4px; }
-#map .alarm .lbl { fill: var(--zona-fg); }
-#map .pulse { fill: none; stroke: var(--zona-solid); stroke-width: 2.5; animation: pulse 1.4s cubic-bezier(.16, 1, .3, 1) infinite; transform-box: fill-box; transform-origin: center; }
-#map .off { opacity: .45; }
-#map .dim { opacity: .15; }
+#map .leaflet-control-attribution { font-size: 10.5px; }
+#map path.fence { fill: rgb(31 138 79 / .10); stroke: #1f8a4f; stroke-width: 2.5; stroke-dasharray: 8 6; }
+#map path.ble { fill: rgb(37 99 235 / .12); stroke: #2f6fd6; stroke-width: 1.5; }
+#map path.ble.far { fill: rgb(212 165 18 / .16); stroke: #b38a0b; }
+#map path.ble.none { fill: none; stroke: #b38a0b; stroke-dasharray: 3 4; }
+#map path.off { opacity: .45; }
+#map path.dim { opacity: .12; }
+
+/* label pagar di tepi atas lingkaran */
+#map .fence-lbl { width: 0; height: 0; }
+#map .fence-lbl span {
+  position: absolute; transform: translate(-50%, -125%); white-space: nowrap;
+  font-size: 12px; font-weight: 700; color: #14663c; background: rgb(255 255 255 / .9);
+  padding: 1px 7px; border-radius: 999px; box-shadow: 0 1px 3px rgb(17 26 22 / .25);
+}
+
+/* access point */
+#map .ap-ico svg { width: 26px; height: 26px; display: block; filter: drop-shadow(0 1px 2px rgb(17 26 22 / .4)); }
+#map .ap-bg { fill: var(--rail); stroke: #fff; stroke-width: 1.5; }
+#map .ap-wave { fill: none; stroke: #7fd6a4; stroke-width: 1.8; stroke-linecap: round; }
+#map .ap-dot { fill: #7fd6a4; }
+
+/* penanda kalung: lingkaran warna status + kepala sapi + label */
+#map .collar-ico { position: relative; }
+#map .collar-ico .dot {
+  position: absolute; inset: 0; border-radius: 50%; border: 2.5px solid #fff; opacity: .92;
+  box-shadow: 0 1px 3px rgb(17 26 22 / .4);
+}
+#map .collar-ico.est .dot { border-style: dashed; }
+#map .collar-ico.last .dot { opacity: .6; }
+#map .collar-ico .cow { position: absolute; left: 5px; top: 7px; width: 30px; height: 25.2px; pointer-events: none; }
+#map .collar-ico .lbl {
+  position: absolute; left: 44px; top: 50%; transform: translateY(-50%); white-space: nowrap;
+  font-size: 12.5px; font-weight: 700; color: var(--ink);
+  background: rgb(255 255 255 / .88); padding: 1px 6px; border-radius: 4px;
+}
+#map .collar-ico.alarm .lbl { color: var(--zona-fg); }
+#map .collar-ico .pulse {
+  position: absolute; inset: 0; border-radius: 50%; border: 2.5px solid var(--zona-solid);
+  animation: pulse 1.4s cubic-bezier(.16, 1, .3, 1) infinite;
+}
+#map .collar-ico.off { opacity: .45; }
+#map .collar-ico.dim { opacity: .15; }
 @keyframes pulse { from { transform: scale(1); opacity: .9; } to { transform: scale(2.8); opacity: 0; } }
-.map-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }
+@media (prefers-reduced-motion: reduce) { #map .collar-ico .pulse { animation: none; opacity: .8; } }
+.map-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; z-index: 500; pointer-events: none; }
+.map-empty[hidden] { display: none; }
 .map-note { margin: 0; padding: 10px 18px 12px; border-top: 1px solid var(--line); }
 
 .legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: .8rem; color: var(--muted); }
@@ -126,10 +158,14 @@ h3 { font-size: .94rem; font-weight: 650; }
 .lg.fence { border: 2px dashed var(--rail); background: rgb(31 138 79 / .06); }
 .lg.ble { border: 1.5px solid #2f6fd6; background: rgb(37 99 235 / .09); }
 .lg.ble-none { border: 1.5px dashed #b38a0b; }
+.lg.ap { background: radial-gradient(circle, #7fd6a4 0 3px, var(--rail) 3.5px); }
+.lg.est { border: 2px dashed var(--muted); }
 
 /* daftar kalung */
 .roster { display: flex; flex-direction: column; overflow: hidden; }
 .roster .panel-head { padding: 10px 16px; }
+.map-panel .panel-head { position: relative; padding-right: 150px; }
+.locate-btn { position: absolute; top: 10px; right: 14px; min-height: 36px; padding: 6px 12px; font-size: .86rem; display: inline-flex; align-items: center; gap: 6px; }
 .nodes { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: grid; grid-auto-rows: max-content; gap: 10px; align-content: start; overscroll-behavior: contain; }
 .nodes > .empty { padding: 24px 4px; text-align: center; }
 
@@ -267,7 +303,6 @@ input::placeholder { color: #6b7771; }
   .nodes { grid-template-columns: minmax(0, 1fr); padding: 10px; }
   .kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .legend { display: grid; }
-  #map .lbl, #map .fence-lbl { font-size: 22px; stroke-width: 6px; }
   table { min-width: 0; }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   tbody tr { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }

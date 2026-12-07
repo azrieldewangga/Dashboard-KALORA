@@ -1,4 +1,6 @@
 {
   "ambang_wifi_luar": -75,
-  "ambang_ble_jauh": -85
+  "ambang_ble_jauh": -85,
+  "ap_lat": -7.27585,
+  "ap_lon": 112.79378
 }
